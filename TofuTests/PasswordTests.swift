@@ -1,5 +1,18 @@
 import XCTest
+import ObjectiveC
+import UIKit
+import UniformTypeIdentifiers
 @testable import Tofu
+
+fileprivate extension UIPasteboard {
+    nonisolated(unsafe) static var tofuTestCapturedSetItemsCalls: [(items: [[String: Any]], options: [UIPasteboard.OptionsKey: Any])] = []
+
+    @objc(tofu_test_setItems:options:)
+    dynamic func tofu_test_setItems(_ items: [[String: Any]], options: [UIPasteboard.OptionsKey: Any]) {
+        UIPasteboard.tofuTestCapturedSetItemsCalls.append((items: items, options: options))
+        self.tofu_test_setItems(items, options: options)
+    }
+}
 
 class PasswordTests: XCTestCase {
     func testValueForDate() {
@@ -71,6 +84,42 @@ class PasswordTests: XCTestCase {
         XCTAssertEqual(password.timeIntervalRemainingForDate(Date(timeIntervalSince1970: 15)), 15)
         XCTAssertEqual(password.timeIntervalRemainingForDate(Date(timeIntervalSince1970: 22.5)), 7.5)
         XCTAssertEqual(password.timeIntervalRemainingForDate(Date(timeIntervalSince1970: 30)), 0)
+    }
+
+    @MainActor
+    func testAccountCellCopyUsesLocalOnlyExpiringPasteboard() throws {
+        let pasteboardClass: AnyClass = try XCTUnwrap(object_getClass(UIPasteboard.general))
+        let originalMethod = try XCTUnwrap(class_getInstanceMethod(pasteboardClass, #selector(UIPasteboard.setItems(_:options:))))
+        let swizzledMethod = try XCTUnwrap(class_getInstanceMethod(pasteboardClass, #selector(UIPasteboard.tofu_test_setItems(_:options:))))
+
+        UIPasteboard.tofuTestCapturedSetItemsCalls.removeAll()
+        method_exchangeImplementations(originalMethod, swizzledMethod)
+        defer {
+            method_exchangeImplementations(originalMethod, swizzledMethod)
+            UIPasteboard.tofuTestCapturedSetItemsCalls.removeAll()
+            UIPasteboard.general.items = []
+        }
+
+        let cell = AccountCell(style: .default, reuseIdentifier: nil)
+        let valueLabel = UILabel()
+        valueLabel.text = "123 456"
+        cell.contentView.addSubview(valueLabel)
+        cell.valueLabel = valueLabel
+
+        let beforeCopy = Date()
+        cell.copy(nil)
+
+        let call = try XCTUnwrap(
+            UIPasteboard.tofuTestCapturedSetItemsCalls.last,
+            "AccountCell.copy(_:) must write OTP via UIPasteboard.general.setItems(_:options:)"
+        )
+        XCTAssertEqual(call.items.count, 1)
+        XCTAssertEqual(call.items.first?[UTType.utf8PlainText.identifier] as? String, "123456")
+        XCTAssertEqual(UIPasteboard.general.string, "123456")
+        XCTAssertEqual(call.options[.localOnly] as? Bool, true)
+        let expirationDate = try XCTUnwrap(call.options[.expirationDate] as? Date, "Copied OTP must specify an expirationDate")
+        XCTAssertGreaterThan(expirationDate, beforeCopy)
+        XCTAssertLessThanOrEqual(expirationDate, beforeCopy.addingTimeInterval(65))
     }
     
     private func passwordWithSecret(_ secret: Data, algorithm: Algorithm, digits: Int,
