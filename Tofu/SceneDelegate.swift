@@ -13,6 +13,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     var window: UIWindow?
     var pendingURLContexts: Set<UIOpenURLContext>?
+    private var privacyCoverView: UIView?
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         // Use this method to optionally configure and attach the UIWindow `window` to the provided UIWindowScene `scene`.
@@ -90,6 +91,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func sceneDidBecomeActive(_ scene: UIScene) {
         // Called when the scene has moved from an inactive state to an active state.
         // Use this method to restart any tasks that were paused (or not yet started) when the scene was inactive.
+        removePrivacyCover()
         if let urls = pendingURLContexts {
             self.scene(scene, openURLContexts: urls)
             pendingURLContexts = nil
@@ -99,6 +101,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func sceneWillResignActive(_ scene: UIScene) {
         // Called when the scene will move from an active state to an inactive state.
         // This may occur due to temporary interruptions (ex. an incoming phone call).
+        installPrivacyCover()
     }
 
     func sceneWillEnterForeground(_ scene: UIScene) {
@@ -110,5 +113,26 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // Called as the scene transitions from the foreground to the background.
         // Use this method to save data, release shared resources, and store enough scene-specific state information
         // to restore the scene back to its current state.
+        installPrivacyCover()
+    }
+
+    private func installPrivacyCover() {
+        guard let window else { return }
+        if let existingCover = privacyCoverView {
+            existingCover.frame = window.bounds
+            window.bringSubviewToFront(existingCover)
+            return
+        }
+        let coverView = UIVisualEffectView(effect: UIBlurEffect(style: .systemThickMaterial))
+        coverView.frame = window.bounds
+        coverView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        coverView.accessibilityElementsHidden = true
+        window.addSubview(coverView)
+        privacyCoverView = coverView
+    }
+
+    private func removePrivacyCover() {
+        privacyCoverView?.removeFromSuperview()
+        privacyCoverView = nil
     }
 }
