@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 @testable import Tofu
 
 class PasswordTests: XCTestCase {
@@ -71,6 +72,92 @@ class PasswordTests: XCTestCase {
         XCTAssertEqual(password.timeIntervalRemainingForDate(Date(timeIntervalSince1970: 15)), 15)
         XCTAssertEqual(password.timeIntervalRemainingForDate(Date(timeIntervalSince1970: 22.5)), 7.5)
         XCTAssertEqual(password.timeIntervalRemainingForDate(Date(timeIntervalSince1970: 30)), 0)
+    }
+
+    @MainActor
+    func testAccountsTableViewUpdaterDoesNotRetainTableViewOrSelf() {
+        weak var weakTableView: UITableView?
+        weak var weakUpdater: AccountsTableViewUpdater?
+
+        autoreleasepool {
+            let tableView = UITableView()
+            let updater = AccountsTableViewUpdater(tableView: tableView)
+            weakTableView = tableView
+            weakUpdater = updater
+            updater.startUpdating()
+        }
+
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        XCTAssertNil(weakTableView, "AccountsTableViewUpdater must not retain UITableView after owner deallocates")
+        XCTAssertNil(weakUpdater, "AccountsTableViewUpdater must not leak itself via RunLoop.main Timer")
+    }
+
+    @MainActor
+    func testAccountCellDelegateDoesNotCreateRetainCycle() {
+        final class Owner: AccountUpdateDelegate {
+            let cell = AccountCell(style: .default, reuseIdentifier: nil)
+            func updateAccount(_ account: Account) {}
+        }
+
+        weak var weakOwner: Owner?
+        autoreleasepool {
+            let owner = Owner()
+            owner.cell.delegate = owner
+            weakOwner = owner
+        }
+
+        XCTAssertNil(weakOwner, "AccountCell.delegate must be weak")
+    }
+
+    @MainActor
+    func testViewControllerDelegatesDoNotCreateRetainCycles() {
+        final class CreationOwner: AccountCreationDelegate {
+            let vc = AccountCreationViewController()
+            func createAccount(_ account: Account) {}
+            func createAccounts(_ accounts: [Account]) {}
+        }
+        final class ScanningOwner: AccountCreationDelegate {
+            let vc = ScanningViewController()
+            func createAccount(_ account: Account) {}
+            func createAccounts(_ accounts: [Account]) {}
+        }
+        final class UpdateOwner: AccountUpdateDelegate {
+            let vc = AccountUpdateViewController()
+            func updateAccount(_ account: Account) {}
+        }
+        final class AlgorithmOwner: AlgorithmSelectionDelegate {
+            let vc = AlgorithmsViewController()
+            func selectAlgorithm(_ algorithm: Algorithm) {}
+        }
+
+        weak var weakCreationOwner: CreationOwner?
+        weak var weakScanningOwner: ScanningOwner?
+        weak var weakUpdateOwner: UpdateOwner?
+        weak var weakAlgorithmOwner: AlgorithmOwner?
+
+        autoreleasepool {
+            let creationOwner = CreationOwner()
+            creationOwner.vc.delegate = creationOwner
+            weakCreationOwner = creationOwner
+
+            let scanningOwner = ScanningOwner()
+            scanningOwner.vc.delegate = scanningOwner
+            weakScanningOwner = scanningOwner
+
+            let updateOwner = UpdateOwner()
+            updateOwner.vc.delegate = updateOwner
+            weakUpdateOwner = updateOwner
+
+            let algorithmOwner = AlgorithmOwner()
+            algorithmOwner.vc.delegate = algorithmOwner
+            weakAlgorithmOwner = algorithmOwner
+        }
+
+        XCTAssertNil(weakCreationOwner, "AccountCreationViewController.delegate must be weak")
+        XCTAssertNil(weakScanningOwner, "ScanningViewController.delegate must be weak")
+        XCTAssertNil(weakUpdateOwner, "AccountUpdateViewController.delegate must be weak")
+        XCTAssertNil(weakAlgorithmOwner, "AlgorithmsViewController.delegate must be weak")
     }
     
     private func passwordWithSecret(_ secret: Data, algorithm: Algorithm, digits: Int,
