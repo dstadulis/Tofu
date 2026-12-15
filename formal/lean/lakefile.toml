@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: ISC
+name = "TofuVerify"
+version = "0.1.0"
+defaultTargets = ["TofuVerify"]
+
+[[lean_lib]]
+name = "TofuVerify"

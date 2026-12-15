@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: ISC
+.lake/
+*.vo
+*.vos
+*.vok
+*.glob
+.*.aux
+.lia.cache
+.nia.cache
+__pycache__/
+*.pyc
