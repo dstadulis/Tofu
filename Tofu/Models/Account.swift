@@ -58,7 +58,8 @@ import Foundation
     }
 
     required init?(coder: NSCoder) {
-        guard let secret = coder.decodeObject(of: NSData.self, forKey: "secret") as? Data else { return nil }
+        guard let secret = coder.decodeObject(of: NSData.self, forKey: "secret") as? Data,
+              !secret.isEmpty else { return nil }
         guard coder.containsValue(forKey: "algorithm") else { return nil }
         guard let algorithm = Algorithm(rawValue: coder.decodeInt32(forKey: "algorithm")) else { return nil }
         password.algorithm = algorithm
