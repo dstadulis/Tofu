@@ -65,4 +65,21 @@ class DataTests: XCTestCase {
         XCTAssertEqual(sourceAccounts, decryptedAccounts)
         XCTAssertThrowsError(try interop.decryptAccounts(from: encryptedAccounts, with: "87654321"))
     }
+
+    func testBase32RejectsExcessPaddingAndNonASCIIExpansions() {
+        // Excess padding (>= 8 '=' characters) must be rejected
+        XCTAssertNil(Data(base32Encoded: "========"))
+        XCTAssertNil(Data(base32Encoded: "MY=============="))
+        XCTAssertNil(Data(base32Encoded: "MZXW6YTB========"))
+
+        // Non-ASCII characters whose .uppercased() expands to valid Base32 ASCII must be rejected
+        XCTAssertNil(Data(base32Encoded: "ß"))   // uppercased -> "SS"
+        XCTAssertNil(Data(base32Encoded: "ﬁ"))   // uppercased -> "FI"
+        XCTAssertNil(Data(base32Encoded: "ſſ"))  // uppercased -> "SS"
+        XCTAssertNil(Data(base32Encoded: "ıı"))  // uppercased -> "II"
+
+        // Existing valid behaviors preserved
+        XCTAssertEqual(Data(base32Encoded: ""), Data())
+        XCTAssertEqual(Data(base32Encoded: "mzxw6ytboi"), "foobar".data(using: .ascii))
+    }
 }
