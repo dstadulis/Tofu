@@ -2,6 +2,8 @@ import Foundation
 import CryptoKit
 import CommonCrypto
 import UniformTypeIdentifiers
+import Security
+import Darwin
 
 class ExternalDataInterop {
 
@@ -26,9 +28,10 @@ class ExternalDataInterop {
 
     /// Encrypt the given accounts with the given passcode. A random salt will be generated.
     func encryptedData(for accounts: [Account], with passcode: String) throws -> Data {
-        let encodedAccounts = try NSKeyedArchiver.archivedData(withRootObject: accounts, requiringSecureCoding: true)
+        var encodedAccounts = try NSKeyedArchiver.archivedData(withRootObject: accounts, requiringSecureCoding: true)
+        defer { EncryptedAccountContainer.wipeData(&encodedAccounts) }
         let container = try EncryptedAccountContainer(encrypting: encodedAccounts,
-                                                      with: .aesGCMWithSalted256BitSHAPBKDF2DerivedKey,
+                                                      with: .aesGCMWithSalted256BitSHAPBKDF2DerivedKeyAndHeaderAAD,
                                                       password: passcode)
         return try NSKeyedArchiver.archivedData(withRootObject: container, requiringSecureCoding: true)
     }
@@ -41,11 +44,13 @@ class ExternalDataInterop {
             throw ExternalDataInteropError.invalidData
         }
 
-        let decryptedData = try decodedContainer.decryptedData(with: passcode)
+        var decryptedData = try decodedContainer.decryptedData(with: passcode)
+        defer { EncryptedAccountContainer.wipeData(&decryptedData) }
 
         guard let accounts: [Account] = try {
             let unarchiver = try NSKeyedUnarchiver(forReadingFrom: decryptedData)
             unarchiver.requiresSecureCoding = true
+            defer { unarchiver.finishDecoding() }
             return unarchiver.decodeObject(of: [NSArray.self, Account.self], forKey: NSKeyedArchiveRootObjectKey) as? [Account]
         }() else {
             throw ExternalDataInteropError.invalidData
@@ -59,8 +64,31 @@ class ExternalDataInterop {
         static let supportsSecureCoding: Bool = true
 
         enum Algorithm: Int {
-            // AES-GCM with a 256-bit encryption key derived with PBKDF2 with the SHA256 pseudo-random algorithm.
+            // Legacy: AES-GCM with a 256-bit encryption key derived with PBKDF2-HMAC-SHA256 (no header AAD).
             case aesGCMWithSalted256BitSHAPBKDF2DerivedKey = 0
+            // AES-GCM with a 256-bit encryption key derived with PBKDF2-HMAC-SHA256 and header (algorithm, rounds, salt) bound as AAD.
+            case aesGCMWithSalted256BitSHAPBKDF2DerivedKeyAndHeaderAAD = 1
+        }
+
+        static func wipeData(_ data: inout Data) {
+            guard !data.isEmpty else { return }
+            data.withUnsafeMutableBytes { buffer in
+                if let baseAddress = buffer.baseAddress {
+                    _ = memset_s(baseAddress, buffer.count, 0, buffer.count)
+                }
+            }
+        }
+
+        private static func associatedData(algorithm: Algorithm, rounds: Int, salt: Data) -> Data {
+            var aad = Data()
+            var algBE = Int64(algorithm.rawValue).bigEndian
+            var roundsBE = Int64(rounds).bigEndian
+            var saltLenBE = UInt64(salt.count).bigEndian
+            withUnsafeBytes(of: &algBE) { aad.append(contentsOf: $0) }
+            withUnsafeBytes(of: &roundsBE) { aad.append(contentsOf: $0) }
+            withUnsafeBytes(of: &saltLenBE) { aad.append(contentsOf: $0) }
+            aad.append(salt)
+            return aad
         }
 
         /// Initialise a container with the given unencrypted data. The data will be encrypted with the given algorithm
@@ -71,13 +99,30 @@ class ExternalDataInterop {
             self.rounds = 600_000
             self.algorithm = algorithm
 
-            let (u1,u2,u3,u4,u5,u6,u7,u8,u9,u10,u11,u12,u13,u14,u15,u16) = UUID().uuid
-            let uuidArray = [u1,u2,u3,u4,u5,u6,u7,u8,u9,u10,u11,u12,u13,u14,u15,u16]
-            self.salt = Data(uuidArray)
+            var saltBytes = Data(repeating: 0, count: 16)
+            let randomStatus = saltBytes.withUnsafeMutableBytes { buffer -> OSStatus in
+                guard let baseAddress = buffer.baseAddress else { return errSecParam }
+                return SecRandomCopyBytes(kSecRandomDefault, buffer.count, baseAddress)
+            }
+            guard randomStatus == errSecSuccess else {
+                throw ExternalDataInteropError.encryptionFailed
+            }
+            self.salt = saltBytes
 
             super.init()
             let key = try encryptionKey(from: password, salt: salt, rounds: rounds)
-            self.encryptedData = try AES.GCM.seal(unEncryptedData, using: key).combined!
+            let sealedBox: AES.GCM.SealedBox
+            switch algorithm {
+            case .aesGCMWithSalted256BitSHAPBKDF2DerivedKey:
+                sealedBox = try AES.GCM.seal(unEncryptedData, using: key)
+            case .aesGCMWithSalted256BitSHAPBKDF2DerivedKeyAndHeaderAAD:
+                let aad = Self.associatedData(algorithm: algorithm, rounds: rounds, salt: salt)
+                sealedBox = try AES.GCM.seal(unEncryptedData, using: key, authenticating: aad)
+            }
+            guard let combined = sealedBox.combined else {
+                throw ExternalDataInteropError.encryptionFailed
+            }
+            self.encryptedData = combined
         }
 
         required init?(coder: NSCoder) {
@@ -109,20 +154,30 @@ class ExternalDataInterop {
         func decryptedData(with password: String) throws -> Data {
             let key = try encryptionKey(from: password, salt: salt, rounds: rounds)
             let sealedBox = try AES.GCM.SealedBox(combined: encryptedData)
-            return try AES.GCM.open(sealedBox, using: key)
+            switch algorithm {
+            case .aesGCMWithSalted256BitSHAPBKDF2DerivedKey:
+                return try AES.GCM.open(sealedBox, using: key)
+            case .aesGCMWithSalted256BitSHAPBKDF2DerivedKeyAndHeaderAAD:
+                let aad = Self.associatedData(algorithm: algorithm, rounds: rounds, salt: salt)
+                return try AES.GCM.open(sealedBox, using: key, authenticating: aad)
+            }
         }
 
         /// Generate an encryption/decryption key for the given passcode.
         private func encryptionKey(from passcode: String, salt: Data, rounds: Int) throws -> SymmetricKey {
             guard !passcode.isEmpty else { throw ExternalDataInteropError.invalidPasscode }
-            return SymmetricKey(data: try derivedPBKDF2Key(from: passcode, salt: salt, keySize: .bits256, rounds: rounds))
+            var keyData = try derivedPBKDF2Key(from: passcode, salt: salt, keySize: .bits256, rounds: rounds)
+            defer { Self.wipeData(&keyData) }
+            return SymmetricKey(data: keyData)
         }
 
         /// Generate a PBKDF2 derived key from the given password, salt, and rounds.
         private func derivedPBKDF2Key(from password: String, salt saltData: Data, keySize: SymmetricKeySize, rounds: Int) throws -> Data {
 
             // To perform PBKDF2 key derivation, we need to use CommonCrypto, which isn't very Swift-y.
-            let passwordData = Data(password.utf8)
+            var passwordData = Data(password.utf8)
+            defer { Self.wipeData(&passwordData) }
+            let passwordLength = passwordData.count
             let saltLength = saltData.count
 
             let derivedKeyByteLength = keySize.bitCount / 8
@@ -130,15 +185,21 @@ class ExternalDataInterop {
 
             let derivationStatus: Int32 = derivedKeyData.withUnsafeMutableBytes { derivedKeyBytes in
                 saltData.withUnsafeBytes { saltBytes in
-                    let keyBuffer: UnsafeMutablePointer<UInt8> = derivedKeyBytes.baseAddress!.assumingMemoryBound(to: UInt8.self)
-                    let saltBuffer: UnsafePointer<UInt8> = saltBytes.baseAddress!.assumingMemoryBound(to: UInt8.self)
-                    return CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2), password, passwordData.count, saltBuffer, saltLength,
-                                                CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256), UInt32(rounds),
-                                                keyBuffer, derivedKeyByteLength)
+                    passwordData.withUnsafeBytes { passwordBytes in
+                        let keyBuffer: UnsafeMutablePointer<UInt8> = derivedKeyBytes.baseAddress!.assumingMemoryBound(to: UInt8.self)
+                        let saltBuffer: UnsafePointer<UInt8> = saltBytes.baseAddress!.assumingMemoryBound(to: UInt8.self)
+                        let passwordBuffer: UnsafePointer<CChar>? = passwordBytes.baseAddress?.assumingMemoryBound(to: CChar.self)
+                        return CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2), passwordBuffer, passwordLength, saltBuffer, saltLength,
+                                                    CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256), UInt32(rounds),
+                                                    keyBuffer, derivedKeyByteLength)
+                    }
                 }
             }
 
-            guard derivationStatus == kCCSuccess else { throw ExternalDataInteropError.encryptionFailed }
+            guard derivationStatus == kCCSuccess else {
+                Self.wipeData(&derivedKeyData)
+                throw ExternalDataInteropError.encryptionFailed
+            }
             return derivedKeyData
         }
     }
