@@ -32,7 +32,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         for context in URLContexts {
             let url = context.url
 
-            if url.isFileURL, url.pathExtension == "tofumigration" {
+            if url.isFileURL, url.pathExtension.caseInsensitiveCompare("tofumigration") == .orderedSame {
                 handleOpeningOfMigrationArchive(at: url, accountDestination: accountsViewController,
                                                 presentingIn: rootViewController)
                 continue
@@ -66,6 +66,9 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let scopedUrl = try? SecurityScopedURL(accessingSystemProvidedURL: archiveUrl),
               ExternalDataInterop.appearsToBeValidMigrationDocument(at: scopedUrl.url),
               let data = try? Data(contentsOf: scopedUrl.url) else {
+            if archiveUrl.isInAppInbox {
+                try? FileManager.default.removeItem(at: archiveUrl)
+            }
             let alert = UIAlertController(
                 title: Localizable.migrationDocumentReadingFailedTitle,
                 message: Localizable.migrationDocumentReadingFailedMessage,
