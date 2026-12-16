@@ -14,6 +14,7 @@ import Foundation
     override init() {}
 
     init?(url: URL) {
+        guard url.scheme?.lowercased() == "otpauth" else { return nil }
         let label = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard let host = url.host, host == "hotp" || host == "totp" else { return nil }
         let labelComponents = label.components(separatedBy: ":")
@@ -45,7 +46,7 @@ import Foundation
                 password.digits = digits
             case "issuer": issuer = queryItem.value
             case "counter":
-                guard let string = queryItem.value, let counter = Int(string) else { break }
+                guard let string = queryItem.value, let counter = Int(string), counter >= 0 else { return nil }
                 password.counter = counter
             case "period":
                 guard let string = queryItem.value, let period = Int(string) else { break }
@@ -61,12 +62,16 @@ import Foundation
         guard let secret = coder.decodeObject(of: NSData.self, forKey: "secret") as? Data else { return nil }
         guard coder.containsValue(forKey: "algorithm") else { return nil }
         guard let algorithm = Algorithm(rawValue: coder.decodeInt32(forKey: "algorithm")) else { return nil }
+        let digits = Int(coder.decodeInt32(forKey: "digits"))
+        let counter = Int(coder.decodeInt32(forKey: "counter"))
+        let period = Int(coder.decodeInt32(forKey: "period"))
+        guard digits >= 6, digits <= 9, counter >= 0, period >= 1 else { return nil }
         password.algorithm = algorithm
         password.secret = secret
-        password.digits = Int(coder.decodeInt32(forKey: "digits"))
+        password.digits = digits
         password.timeBased = coder.decodeBool(forKey: "timeBased")
-        password.counter = Int(coder.decodeInt32(forKey: "counter"))
-        password.period = Int(coder.decodeInt32(forKey: "period"))
+        password.counter = counter
+        password.period = period
 
         name = coder.decodeObject(of: NSString.self, forKey: "name") as? String
         issuer = coder.decodeObject(of: NSString.self, forKey: "issuer") as? String
