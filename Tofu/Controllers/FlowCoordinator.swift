@@ -34,7 +34,19 @@ protocol FlowCoordinatorStep: Equatable, Hashable {
 /// A view for presenting and managing a "flow", which is a series of steps represented as views. Useful for onboardings,
 /// migrations, etc.
 struct FlowCoordinator<Step: FlowCoordinatorStep>: View {
-    
+
+    private final class CompletionGate {
+        private var hasCompleted = false
+
+        var isCompleted: Bool { hasCompleted }
+
+        func tryComplete() -> Bool {
+            guard !hasCompleted else { return false }
+            hasCompleted = true
+            return true
+        }
+    }
+
     /// Initialise a new `FlowCoordinator`.
     ///
     /// - Parameters:
@@ -52,9 +64,11 @@ struct FlowCoordinator<Step: FlowCoordinatorStep>: View {
     // MARK: - Logic
 
     private func handleStepCompletionAction(_ action: Step.CompletionAction, from stepId: Step.Id, completionContext: Step.Context) {
+        guard !completionGate.isCompleted else { return }
         let nextStep = Step.nextStep(from: stepId, performing: action, with: completionContext)
 
         guard !nextStep.representsDismissal else {
+            guard completionGate.tryComplete() else { return }
             completionHandler(nextStep.id, action, completionContext)
             return
         }
@@ -65,6 +79,7 @@ struct FlowCoordinator<Step: FlowCoordinatorStep>: View {
     // MARK: - View & Navigation
 
     @State private var flowPath: [Step] = []
+    @State private var completionGate = CompletionGate()
 
     var body: some View {
         NavigationStack(path: $flowPath, root: {
