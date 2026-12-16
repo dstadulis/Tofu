@@ -32,13 +32,18 @@ private func unarchiveV1AccountWithData(_ data: Data) -> Account? {
           coder.containsValue(forKey: "algorithm"),
           let algorithm = Algorithm(rawValue: coder.decodeInt32(forKey: "algorithm")) else { return nil }
 
+    let digits = Int(coder.decodeInt32(forKey: "digits"))
+    let counter = Int(coder.decodeInt64(forKey: "counter"))
+    let period = Int(coder.decodeInt64(forKey: "period"))
+    guard digits >= 6, digits <= 9, counter >= 0, Account.validPeriodRange.contains(period) else { return nil }
+
     let password = Password()
     password.algorithm = algorithm
     password.secret = secret
-    password.digits = Int(coder.decodeInt32(forKey: "digits"))
+    password.digits = digits
     password.timeBased = coder.decodeBool(forKey: "timeBased")
-    password.counter = Int(coder.decodeInt32(forKey: "counter"))
-    password.period = Int(coder.decodeInt32(forKey: "period"))
+    password.counter = counter
+    password.period = period
 
     let account = Account()
     account.name = coder.decodeObject(of: NSString.self, forKey: "name") as? String

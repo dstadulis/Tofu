@@ -214,6 +214,7 @@ class AccountCell: UITableViewCell {
     }
 
     @objc func didPressButton(_ sender: UIButton) {
+        guard account.password.counter < Int.max else { return }
         account.password.counter += 1
         delegate?.updateAccount(account)
     }
