@@ -170,7 +170,7 @@ class AccountCell: UITableViewCell {
     @IBOutlet weak var issuerLabel: UILabel!
     @IBOutlet weak var valueLabel: UILabel!
     @IBOutlet weak var identifierLabel: UILabel!
-    var delegate: AccountUpdateDelegate?
+    weak var delegate: AccountUpdateDelegate?
     private let button = UIButton(type: .custom)
     private let progressView = CircularProgressView()
 

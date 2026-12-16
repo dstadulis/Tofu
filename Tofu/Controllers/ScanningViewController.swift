@@ -4,7 +4,7 @@ import AVFoundation
 class ScanningViewController: UIViewController,
 AVCaptureMetadataOutputObjectsDelegate {
     @IBOutlet weak var allowCameraAccessView: UIView!
-    var delegate: AccountCreationDelegate?
+    weak var delegate: AccountCreationDelegate?
     private var session = AVCaptureSession()
     private let output = AVCaptureMetadataOutput()
     private var layer: AVCaptureVideoPreviewLayer?

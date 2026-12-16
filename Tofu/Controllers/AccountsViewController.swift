@@ -7,6 +7,7 @@ class AccountsViewController: UITableViewController, UIEditMenuInteractionDelega
 
     private let keychain = Keychain()
     private var accounts = [Account]()
+    private var tableViewUpdater: AccountsTableViewUpdater?
 
     private lazy var searchController = makeSearchController()
     private lazy var addAccountAlertController = makeAddAccountAlertController()
@@ -30,6 +31,7 @@ class AccountsViewController: UITableViewController, UIEditMenuInteractionDelega
 
         let updater = AccountsTableViewUpdater(tableView: tableView)
         updater.startUpdating()
+        tableViewUpdater = updater
 
         updateEditing()
         tableView.addInteraction(editMenuInteraction)

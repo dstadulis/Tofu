@@ -17,7 +17,7 @@ class AccountCreationViewController: UITableViewController, AlgorithmSelectionDe
     @IBOutlet weak var periodCounterCell: UITableViewCell!
     @IBOutlet weak var periodCounterLabel: UILabel!
     @IBOutlet weak var periodCounterField: UITextField!
-    var delegate: AccountCreationDelegate?
+    weak var delegate: AccountCreationDelegate?
     private var algorithm = Algorithm.sha1
     private var periodString: String?
     private var counterString: String?

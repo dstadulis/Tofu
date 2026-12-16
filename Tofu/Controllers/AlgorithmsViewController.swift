@@ -5,7 +5,7 @@ private let algorithmCellIdentifier = "AlgorithmCell"
 class AlgorithmsViewController: UITableViewController {
     var algorithms = [Algorithm]()
     var selected: Algorithm!
-    var delegate: AlgorithmSelectionDelegate?
+    weak var delegate: AlgorithmSelectionDelegate?
     
     // MARK: UITableViewDataSource
     

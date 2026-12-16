@@ -5,6 +5,8 @@ private let accountCellIdentifier = "AccountCell"
 class AccountSearchResultsViewController: UITableViewController, AccountUpdateDelegate, UIEditMenuInteractionDelegate {
     @IBOutlet var emptyView: UIView!
 
+    private var tableViewUpdater: AccountsTableViewUpdater?
+
     private lazy var editMenuInteraction: UIEditMenuInteraction = {
         return UIEditMenuInteraction(delegate: self)
     }()
@@ -21,6 +23,7 @@ class AccountSearchResultsViewController: UITableViewController, AccountUpdateDe
         super.viewDidLoad()
         let updater = AccountsTableViewUpdater(tableView: tableView)
         updater.startUpdating()
+        tableViewUpdater = updater
         tableView.addInteraction(editMenuInteraction)
     }
 

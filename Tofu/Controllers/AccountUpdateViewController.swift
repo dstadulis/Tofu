@@ -3,7 +3,7 @@ import UIKit
 class AccountUpdateViewController: UITableViewController {
     @IBOutlet weak var nameField: UITextField!
     @IBOutlet weak var issuerField: UITextField!
-    var delegate: AccountUpdateDelegate?
+    weak var delegate: AccountUpdateDelegate?
     var account: Account!
     
     override func viewWillAppear(_ animated: Bool) {
