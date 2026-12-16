@@ -92,10 +92,11 @@ class Keychain {
     }
 
     func updateAccount(_ account: Account) -> Bool {
-        guard let accountData = try? archivedDataForKeychainWithAccount(account) else { return false }
+        guard let persistentRef = account.persistentRef,
+              let accountData = try? archivedDataForKeychainWithAccount(account) else { return false }
         let query: [NSString: Any] = [
             kSecClass: kSecClassGenericPassword,
-            kSecValuePersistentRef: account.persistentRef!
+            kSecValuePersistentRef: persistentRef
         ]
         let attributes: [NSString: AnyObject] = [
             kSecAttrDescription: account.description as AnyObject,

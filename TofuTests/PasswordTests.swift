@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 @testable import Tofu
 
@@ -73,6 +74,180 @@ class PasswordTests: XCTestCase {
         XCTAssertEqual(password.timeIntervalRemainingForDate(Date(timeIntervalSince1970: 30)), 0)
     }
     
+    @MainActor
+    func testHOTPButtonDoesNotDesyncInMemoryCounterWhenKeychainUpdateFails() throws {
+        let secret = "12345678901234567890".data(using: .ascii)!
+        let storyboard = UIStoryboard(name: "Main", bundle: Bundle(for: AccountsViewController.self))
+
+        // Failure path: Keychain update returns false (e.g. locked device or missing persistentRef).
+        // In-memory counter must remain at 5 and a subsequent timer tick must not render counter=6 ("287 922").
+        let navForFailure = try XCTUnwrap(storyboard.instantiateInitialViewController() as? UINavigationController)
+        let accountsVCForFailure = try XCTUnwrap(navForFailure.viewControllers.first as? AccountsViewController)
+        accountsVCForFailure.loadViewIfNeeded()
+
+        let failingAccount = Account()
+        failingAccount.name = "alice@example.com"
+        failingAccount.issuer = "Example"
+        failingAccount.persistentRef = Data("nonexistent-keychain-ref".utf8)
+        failingAccount.password = passwordWithSecret(secret, algorithm: .sha1, digits: 6, timeBased: false)
+        failingAccount.password.counter = 5
+
+        let failingCell = try XCTUnwrap(
+            accountsVCForFailure.tableView.dequeueReusableCell(withIdentifier: "AccountCell") as? AccountCell
+        )
+        failingCell.account = failingAccount
+        failingCell.delegate = accountsVCForFailure
+        XCTAssertEqual(failingCell.valueLabel.text, "254 676")
+
+        failingCell.didPressButton(UIButton())
+        failingCell.updateWithDate(Date())
+
+        XCTAssertEqual(
+            failingAccount.password.counter,
+            5,
+            "In-memory HOTP counter must not advance when Keychain persistence fails"
+        )
+        XCTAssertEqual(
+            failingCell.valueLabel.text,
+            "254 676",
+            "Timer redraw must not display an unpersisted HOTP code after Keychain update failure"
+        )
+
+        // Success path: When Keychain update succeeds, both in-memory counter and persisted Keychain counter advance to 6.
+        let keychain = Keychain()
+        let persistedAccount = Account()
+        persistedAccount.name = "hotp-verify-\(UUID().uuidString)@example.com"
+        persistedAccount.issuer = "Example"
+        persistedAccount.password = passwordWithSecret(secret, algorithm: .sha1, digits: 6, timeBased: false)
+        persistedAccount.password.counter = 5
+
+        XCTAssertTrue(keychain.insertAccount(persistedAccount))
+        defer { _ = keychain.deleteAccount(persistedAccount) }
+
+        let persistedRef = try XCTUnwrap(persistedAccount.persistentRef)
+        let navForSuccess = try XCTUnwrap(storyboard.instantiateInitialViewController() as? UINavigationController)
+        let accountsVCForSuccess = try XCTUnwrap(navForSuccess.viewControllers.first as? AccountsViewController)
+        accountsVCForSuccess.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        accountsVCForSuccess.loadViewIfNeeded()
+        accountsVCForSuccess.tableView.layoutIfNeeded()
+
+        let rowCount = accountsVCForSuccess.tableView.numberOfRows(inSection: 0)
+        var targetIndexPath: IndexPath?
+        for row in 0..<rowCount {
+            let indexPath = IndexPath(row: row, section: 0)
+            accountsVCForSuccess.tableView.scrollToRow(at: indexPath, at: .top, animated: false)
+            accountsVCForSuccess.tableView.layoutIfNeeded()
+            if let cell = accountsVCForSuccess.tableView.cellForRow(at: indexPath) as? AccountCell,
+               cell.account.persistentRef == persistedRef {
+                targetIndexPath = indexPath
+                break
+            }
+        }
+        let foundIndexPath = try XCTUnwrap(targetIndexPath)
+        let successCell = try XCTUnwrap(accountsVCForSuccess.tableView.cellForRow(at: foundIndexPath) as? AccountCell)
+        XCTAssertEqual(successCell.valueLabel.text, "254 676")
+
+        successCell.didPressButton(UIButton())
+
+        XCTAssertEqual(successCell.account.password.counter, 6)
+        XCTAssertEqual(successCell.valueLabel.text, "287 922")
+        let reloaded = keychain.accounts.first { $0.persistentRef == persistedRef }
+        XCTAssertEqual(reloaded?.password.counter, 6)
+    }
+
+    @MainActor
+    func testSearchResultsHOTPUpdateDoesNotDisplayUnpersistedCodeOnKeychainFailure() throws {
+        let secret = "12345678901234567890".data(using: .ascii)!
+        let storyboard = UIStoryboard(name: "Main", bundle: Bundle(for: AccountsViewController.self))
+        let nav = try XCTUnwrap(storyboard.instantiateInitialViewController() as? UINavigationController)
+        let accountsVC = try XCTUnwrap(nav.viewControllers.first as? AccountsViewController)
+
+        let windowScene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+        let previousKeyWindow = windowScene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: windowScene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        window.rootViewController = nav
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+
+        accountsVC.loadViewIfNeeded()
+        let searchController = try XCTUnwrap(accountsVC.navigationItem.searchController)
+        let searchResultsVC = try XCTUnwrap(
+            searchController.searchResultsController as? AccountSearchResultsViewController
+        )
+        defer {
+            searchController.presentedViewController?.dismiss(animated: false)
+            nav.presentedViewController?.dismiss(animated: false)
+            searchResultsVC.accounts = []
+            searchController.isActive = false
+            window.isHidden = true
+            window.rootViewController = nil
+            previousKeyWindow?.makeKeyAndVisible()
+        }
+
+        let failingAccount = Account()
+        failingAccount.name = "search-hotp@example.com"
+        failingAccount.issuer = "Example"
+        failingAccount.persistentRef = Data("nonexistent-search-keychain-ref".utf8)
+        failingAccount.password = passwordWithSecret(secret, algorithm: .sha1, digits: 6, timeBased: false)
+        failingAccount.password.counter = 5
+
+        searchResultsVC.loadViewIfNeeded()
+        searchResultsVC.accounts = []
+        searchController.showsSearchResultsController = true
+        searchController.isActive = true
+        let activationDeadline = Date().addingTimeInterval(1.0)
+        while (accountsVC.presentedViewController !== searchController || searchController.transitionCoordinator != nil),
+              Date() < activationDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+
+        XCTAssertTrue(accountsVC.presentedViewController === searchController)
+        searchResultsVC.accounts = [failingAccount]
+        searchResultsVC.tableView.layoutIfNeeded()
+
+        let cell = try XCTUnwrap(
+            searchResultsVC.tableView.cellForRow(at: IndexPath(row: 0, section: 0)) as? AccountCell
+        )
+        XCTAssertEqual(cell.valueLabel.text, "254 676")
+
+        cell.didPressButton(UIButton())
+        func presentedAlert(from root: UIViewController) -> UIAlertController? {
+            if let alert = root as? UIAlertController { return alert }
+            if let presented = root.presentedViewController, let alert = presentedAlert(from: presented) {
+                return alert
+            }
+            for child in root.children {
+                if let alert = presentedAlert(from: child) { return alert }
+            }
+            return nil
+        }
+        let alertDeadline = Date().addingTimeInterval(1.0)
+        while presentedAlert(from: nav) == nil, Date() < alertDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        AccountsTableViewUpdater(tableView: searchResultsVC.tableView).updateCells()
+
+        XCTAssertEqual(
+            failingAccount.password.counter,
+            5,
+            "In-memory HOTP counter must remain 5 when Keychain persistence fails from search results"
+        )
+        XCTAssertEqual(
+            cell.valueLabel.text,
+            "254 676",
+            "Search results cell must not render unpersisted counter=6 OTP when Keychain persistence fails"
+        )
+        let alert = presentedAlert(from: nav)
+        XCTAssertNotNil(
+            alert,
+            "Keychain update failure alert must be presented on active search UI rather than silently dropped"
+        )
+        XCTAssertEqual(alert?.title, "Could Not Update Account")
+    }
+
     private func passwordWithSecret(_ secret: Data, algorithm: Algorithm, digits: Int,
                                         timeBased: Bool) -> Password {
         let password = Password()

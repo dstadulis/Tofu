@@ -66,6 +66,7 @@ class AccountsViewController: UITableViewController, UIEditMenuInteractionDelega
 
     private func makeSearchController() -> UISearchController {
         let searchResultsController = storyboard!.instantiateViewController(withIdentifier: "AccountSearchResultsViewController") as! AccountSearchResultsViewController
+        searchResultsController.updateDelegate = self
         let searchController = UISearchController(searchResultsController: searchResultsController)
         searchController.searchResultsUpdater = self
         return searchController
@@ -362,19 +363,78 @@ extension AccountsViewController: AccountCreationDelegate {
 }
 
 extension AccountsViewController: AccountUpdateDelegate {
-    func updateAccount(_ account: Account) {
+    @discardableResult
+    func updateAccount(_ account: Account) -> Bool {
         guard keychain.updateAccount(account) else {
             presentTryAgainAlertWithTitle(
                 "Could Not Update Account",
-                message: "An error occurred when persisting the account updates to the keychain.") {
-                    self.updateAccount(account)
+                message: "An error occurred when persisting the account updates to the keychain.") { [weak self] in
+                    self?.updateAccount(account)
             }
-            return
+            return false
         }
-        let row = accounts.firstIndex { $0 === account }!
-        let indexPath = IndexPath(row: row, section: 0)
-        guard let cell = tableView.cellForRow(at: indexPath) as? AccountCell else { return }
-        cell.updateWithDate(Date())
+        refreshVisibleCell(for: account)
+        return true
+    }
+
+    @discardableResult
+    func incrementCounter(for account: Account) -> Bool {
+        guard !account.password.timeBased,
+              account.password.counter >= 0,
+              account.password.counter < Int(Int32.max) else {
+            return false
+        }
+
+        let nextCounter = account.password.counter + 1
+        let candidate = accountCopy(account, withCounter: nextCounter)
+
+        guard keychain.updateAccount(candidate) else {
+            presentTryAgainAlertWithTitle(
+                "Could Not Update Account",
+                message: "An error occurred when persisting the account updates to the keychain.") { [weak self] in
+                    self?.incrementCounter(for: account)
+            }
+            return false
+        }
+
+        account.password.counter = nextCounter
+        refreshVisibleCell(for: account)
+        return true
+    }
+
+    private func accountCopy(_ account: Account, withCounter counter: Int) -> Account {
+        let password = Password()
+        password.algorithm = account.password.algorithm
+        password.secret = account.password.secret
+        password.digits = account.password.digits
+        password.timeBased = account.password.timeBased
+        password.period = account.password.period
+        password.counter = counter
+
+        let copy = Account()
+        copy.persistentRef = account.persistentRef
+        copy.name = account.name
+        copy.issuer = account.issuer
+        copy.password = password
+        return copy
+    }
+
+    private func refreshVisibleCell(for account: Account) {
+        let now = Date()
+        if let row = accounts.firstIndex(where: { $0 === account }) {
+            let indexPath = IndexPath(row: row, section: 0)
+            if let cell = tableView.cellForRow(at: indexPath) as? AccountCell {
+                cell.updateWithDate(now)
+            }
+        }
+        if isViewLoaded,
+           let resultsController = navigationItem.searchController?.searchResultsController
+               as? AccountSearchResultsViewController {
+            resultsController.refreshVisibleCell(for: account, at: now)
+        }
+        if let presentedResults = presentedViewController as? AccountSearchResultsViewController {
+            presentedResults.refreshVisibleCell(for: account, at: now)
+        }
     }
 
     private func presentTryAgainAlertWithTitle(_ title: String, message: String, handler: @escaping () -> Void) {
@@ -389,6 +449,17 @@ extension AccountsViewController: AccountUpdateDelegate {
         alertController.addAction(tryAgainAccountAction)
         alertController.addAction(cancelAction)
 
-        present(alertController, animated: true, completion: nil)
+        var presenter: UIViewController = self
+        while let presented = presenter.presentedViewController, !presented.isBeingDismissed {
+            presenter = presented
+        }
+        guard !(presenter is UIAlertController) else { return }
+        if let coordinator = presenter.transitionCoordinator {
+            coordinator.animate(alongsideTransition: nil) { _ in
+                presenter.present(alertController, animated: true, completion: nil)
+            }
+        } else {
+            presenter.present(alertController, animated: true, completion: nil)
+        }
     }
 }

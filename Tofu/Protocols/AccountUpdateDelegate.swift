@@ -1,3 +1,7 @@
 protocol AccountUpdateDelegate: AnyObject {
-    func updateAccount(_ account: Account)
+    @discardableResult
+    func updateAccount(_ account: Account) -> Bool
+
+    @discardableResult
+    func incrementCounter(for account: Account) -> Bool
 }
