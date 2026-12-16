@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 extension URL {
 
@@ -29,8 +30,11 @@ public final class SecurityScopedURL: NSObject, Sendable {
     /// - Parameter url: The URL that's already been granted access.
     public init(inheritingExistingScopeOf url: URL) {
         assert(url.isFileURL, "Requires a file URL")
+        let key = url.normalized()
         self.url = url
-        SecurityScopedURL.noteAccessingAlreadyScopedURL(url)
+        self.cacheKey = key
+        self.isManagedScope = false
+        SecurityScopedURL.noteAccessingAlreadyScopedURL(key: key)
         self.wasGivenStaleBookmarkData = false
     }
     
@@ -47,10 +51,14 @@ public final class SecurityScopedURL: NSObject, Sendable {
     /// - Throws: Throws if an invalid URL was passed (i.e., not a file URL).
     public init(accessingSystemProvidedURL url: URL) throws {
         guard url.isFileURL else { throw SecurityScopedURLError.invalidUrl }
-        guard SecurityScopedURL.attemptToAccess(url: url, failureBehavior: .inheritExistingScope) else {
+        let key = url.normalized()
+        let result = SecurityScopedURL.attemptToAccess(url: url, key: key, failureBehavior: .inheritExistingScope)
+        guard result != .denied else {
             throw SecurityScopedURLError.accessDenied
         }
         self.url = url
+        self.cacheKey = key
+        self.isManagedScope = (result == .managed)
         self.wasGivenStaleBookmarkData = false
     }
 
@@ -64,10 +72,14 @@ public final class SecurityScopedURL: NSObject, Sendable {
     ///           from the system fails.
     public init(explicitlyRequestingAccessTo url: URL) throws {
         guard url.isFileURL else { throw SecurityScopedURLError.invalidUrl }
-        guard SecurityScopedURL.attemptToAccess(url: url, failureBehavior: .fail) else {
+        let key = url.normalized()
+        let result = SecurityScopedURL.attemptToAccess(url: url, key: key, failureBehavior: .fail)
+        guard result != .denied else {
             throw SecurityScopedURLError.accessDenied
         }
         self.url = url
+        self.cacheKey = key
+        self.isManagedScope = (result == .managed)
         self.wasGivenStaleBookmarkData = false
     }
 
@@ -86,11 +98,15 @@ public final class SecurityScopedURL: NSObject, Sendable {
                                   relativeTo: nil, bookmarkDataIsStale: &isStale)
         #endif
 
-        guard SecurityScopedURL.attemptToAccess(url: resolvedURL, failureBehavior: .inheritExistingScope) else {
+        let key = resolvedURL.normalized()
+        let result = SecurityScopedURL.attemptToAccess(url: resolvedURL, key: key, failureBehavior: .inheritExistingScope)
+        guard result != .denied else {
             throw SecurityScopedURLError.accessDenied
         }
 
         self.url = resolvedURL
+        self.cacheKey = key
+        self.isManagedScope = (result == .managed)
         self.wasGivenStaleBookmarkData = isStale
     }
 
@@ -98,16 +114,23 @@ public final class SecurityScopedURL: NSObject, Sendable {
 
     public override func isEqual(_ object: Any?) -> Bool {
         guard let other = object as? SecurityScopedURL else { return false }
-        return (other.url == self.url)
+        return (other.cacheKey == self.cacheKey)
+    }
+
+    public override var hash: Int {
+        return cacheKey.hashValue
     }
 
     deinit {
-        SecurityScopedURL.noteNoLongerAccessing(self)
+        SecurityScopedURL.noteNoLongerAccessing(key: cacheKey, isManagedScope: isManagedScope)
     }
 
     /// The security-scoped URL. This value may be different to the original (pre-scoped) URL if the original
     /// value contained symbolic links.
     public let url: URL
+
+    private let cacheKey: URL
+    private let isManagedScope: Bool
 
     /// Returns `true` if the object was initialised with stale bookmark data.
     public let wasGivenStaleBookmarkData: Bool
@@ -130,11 +153,27 @@ public final class SecurityScopedURL: NSObject, Sendable {
         case inheritExistingScope
     }
 
+    private enum AccessResult {
+        case managed
+        case inherited
+        case denied
+    }
+
+    private struct CacheEntry {
+        var managedURL: URL?
+        var managedCount: Int
+        var inheritedCount: Int
+    }
+
+    private static let logger = Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? "org.danielkennett.twofu",
+        category: "SecurityScopedURL"
+    )
+
     // We have to deal with two kinds of URLs - ones that are given to us with access already granted (from open
     // panels, etc), and ones that are created from bookmark data which need us to explicitly deal with access.
     // We need to manage them differently, but we want the rest of our codebase to not actually care.
-    // TODO: Move this to NIOLockedValueBox?
-    private nonisolated(unsafe) static var _unsafe_urlCache = [URL: (bookmarked: Int, wrapped: Int)]()
+    private nonisolated(unsafe) static var _unsafe_urlCache = [URL: CacheEntry]()
     private nonisolated(unsafe) static let urlCacheLock: os_unfair_lock_t = {
         var lock: os_unfair_lock_t
         lock = UnsafeMutablePointer<os_unfair_lock_s>.allocate(capacity: 1)
@@ -142,68 +181,75 @@ public final class SecurityScopedURL: NSObject, Sendable {
         return lock
     }()
 
-    private static func attemptToAccess(url: URL, failureBehavior: AccessFailureBehavior) -> Bool {
-        // If we already started access to the URL, there's no need to do anything but increment our count.
-        // Otherwise, we try to start accessing the resource.
+    private static func attemptToAccess(url: URL, key: URL, failureBehavior: AccessFailureBehavior) -> AccessResult {
+        // Only reuse a cached scope if an active managed scope already succeeded.
+        // Otherwise explicitly call startAccessingSecurityScopedResource() on the original URL.
         os_unfair_lock_lock(urlCacheLock)
         defer { os_unfair_lock_unlock(urlCacheLock) }
 
-        if var counts = _unsafe_urlCache[url] {
-            NSLog("\(url) bookmarked count incremented (total now \(counts.bookmarked + counts.wrapped + 1))")
-            if counts.bookmarked > 0 {
-                counts.bookmarked += 1
-            } else {
-                counts.wrapped += 1
-            }
-            _unsafe_urlCache[url] = counts
+        if var entry = _unsafe_urlCache[key], entry.managedCount > 0 {
+            entry.managedCount += 1
+            _unsafe_urlCache[key] = entry
+            logger.debug("Incremented managed scope count for \(key.path, privacy: .private) (managed: \(entry.managedCount), inherited: \(entry.inheritedCount))")
+            return .managed
         } else if url.startAccessingSecurityScopedResource() {
-            NSLog("Started access to \(url)")
-            _unsafe_urlCache[url] = (bookmarked: 1, wrapped: 0)
+            var entry = _unsafe_urlCache[key] ?? CacheEntry(managedURL: nil, managedCount: 0, inheritedCount: 0)
+            entry.managedURL = url
+            entry.managedCount += 1
+            _unsafe_urlCache[key] = entry
+            logger.debug("Started managed security-scoped access for \(key.path, privacy: .private)")
+            return .managed
         } else if failureBehavior == .inheritExistingScope {
-            NSLog("Inheriting existing scope of \(url) after startAccessingSecurityScopedResource() failed")
-            _unsafe_urlCache[url] = (bookmarked: 0, wrapped: 1)
+            var entry = _unsafe_urlCache[key] ?? CacheEntry(managedURL: nil, managedCount: 0, inheritedCount: 0)
+            entry.inheritedCount += 1
+            _unsafe_urlCache[key] = entry
+            logger.debug("Inheriting existing scope for \(key.path, privacy: .private) after startAccessingSecurityScopedResource() returned false")
+            return .inherited
         } else {
-            NSLog("Failed to grant access to \(url)")
-            return false
-        }
-
-        return true
-    }
-
-    private static func noteAccessingAlreadyScopedURL(_ url: URL) {
-        os_unfair_lock_lock(urlCacheLock)
-        defer { os_unfair_lock_unlock(urlCacheLock) }
-
-        if var counts = _unsafe_urlCache[url] {
-            NSLog("\(url) wrapped count incremented (total now \(counts.bookmarked + counts.wrapped + 1))")
-            counts.wrapped += 1
-            _unsafe_urlCache[url] = counts
-        } else {
-            NSLog("Started access to \(url)")
-            _unsafe_urlCache[url] = (bookmarked: 0, wrapped: 1)
+            logger.error("Failed to obtain security-scoped access for \(key.path, privacy: .private)")
+            return .denied
         }
     }
 
-    private static func noteNoLongerAccessing(_ scopedUrl: SecurityScopedURL) {
+    private static func noteAccessingAlreadyScopedURL(key: URL) {
         os_unfair_lock_lock(urlCacheLock)
         defer { os_unfair_lock_unlock(urlCacheLock) }
 
-        // If we're tracking a URL, we decrement its count until we hit zero, then stop accessing the resource.
-        guard var counts = _unsafe_urlCache[scopedUrl.url] else { return }
-        // We should decrement our wrapped count first.
-        if counts.wrapped > 0 {
-            counts.wrapped -= 1
-        } else if counts.bookmarked > 0 {
-            counts.bookmarked -= 1
+        if var entry = _unsafe_urlCache[key] {
+            entry.inheritedCount += 1
+            _unsafe_urlCache[key] = entry
+            logger.debug("Incremented inherited scope count for \(key.path, privacy: .private) (managed: \(entry.managedCount), inherited: \(entry.inheritedCount))")
+        } else {
+            _unsafe_urlCache[key] = CacheEntry(managedURL: nil, managedCount: 0, inheritedCount: 1)
+            logger.debug("Tracking inherited scope for \(key.path, privacy: .private)")
+        }
+    }
+
+    private static func noteNoLongerAccessing(key: URL, isManagedScope: Bool) {
+        os_unfair_lock_lock(urlCacheLock)
+        defer { os_unfair_lock_unlock(urlCacheLock) }
+
+        guard var entry = _unsafe_urlCache[key] else { return }
+        if isManagedScope {
+            if entry.managedCount > 0 {
+                entry.managedCount -= 1
+            }
+            if entry.managedCount == 0, let managedURL = entry.managedURL {
+                logger.debug("Stopping managed security-scoped access for \(key.path, privacy: .private)")
+                managedURL.stopAccessingSecurityScopedResource()
+                entry.managedURL = nil
+            }
+        } else {
+            if entry.inheritedCount > 0 {
+                entry.inheritedCount -= 1
+            }
         }
 
-        NSLog("\(scopedUrl.url) count decremented (total now \(counts.wrapped + counts.bookmarked))")
-        if counts.wrapped == 0 && counts.bookmarked == 0 {
-            NSLog("\(scopedUrl.url) no longer needed - removing access")
-            scopedUrl.url.stopAccessingSecurityScopedResource()
-            _unsafe_urlCache.removeValue(forKey: scopedUrl.url)
+        logger.debug("Decremented scope count for \(key.path, privacy: .private) (managed: \(entry.managedCount), inherited: \(entry.inheritedCount))")
+        if entry.managedCount == 0 && entry.inheritedCount == 0 {
+            _unsafe_urlCache.removeValue(forKey: key)
         } else {
-            _unsafe_urlCache[scopedUrl.url] = counts
+            _unsafe_urlCache[key] = entry
         }
     }
 }
