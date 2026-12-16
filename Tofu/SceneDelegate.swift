@@ -28,16 +28,18 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
         guard let window, let rootViewController = window.rootViewController else { return }
         guard let accountsViewController = rootViewController.children.first as? AccountsViewController else { return }
+        accountsViewController.loadViewIfNeeded()
 
         for context in URLContexts {
             let url = context.url
 
-            if url.isFileURL, url.pathExtension == "tofumigration" {
+            if url.isFileURL, url.pathExtension.lowercased() == "tofumigration" {
                 handleOpeningOfMigrationArchive(at: url, accountDestination: accountsViewController,
-                                                presentingIn: rootViewController)
+                                                presentingIn: topmostPresenter(from: rootViewController))
                 continue
             }
 
+            let presenter = topmostPresenter(from: rootViewController)
             guard let account = Account(url: url) else {
                 let alert = UIAlertController(
                     title: "Could Not Import Account",
@@ -45,20 +47,31 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                     preferredStyle: .alert)
 
                 alert.addAction(UIAlertAction(title: "Close", style: .default))
-                rootViewController.present(alert, animated: true)
+                presenter.present(alert, animated: true)
                 return
             }
 
-            accountsViewController.createAccount(account)
-
+            let otpKind = account.password.timeBased ? "TOTP" : "HOTP"
             let alert = UIAlertController(
-                title: "Account Imported",
-                message: "Successfully imported \(account.description)",
+                title: "Import Account?",
+                message: "Add \(account.description) (\(otpKind), \(account.password.algorithm.name))?",
                 preferredStyle: .alert)
 
-            alert.addAction(UIAlertAction(title: "OK", style: .default))
-            rootViewController.present(alert, animated: true)
+            alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+            alert.addAction(UIAlertAction(title: "Import", style: .default) { [weak accountsViewController] _ in
+                accountsViewController?.createAccount(account)
+            })
+            presenter.present(alert, animated: true)
+            return
         }
+    }
+
+    private func topmostPresenter(from root: UIViewController) -> UIViewController {
+        var presenter = root
+        while let presented = presenter.presentedViewController, !presented.isBeingDismissed {
+            presenter = presented
+        }
+        return presenter
     }
 
     func handleOpeningOfMigrationArchive(at archiveUrl: URL, accountDestination: AccountCreationDelegate,
@@ -91,8 +104,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // Called when the scene has moved from an inactive state to an active state.
         // Use this method to restart any tasks that were paused (or not yet started) when the scene was inactive.
         if let urls = pendingURLContexts {
-            self.scene(scene, openURLContexts: urls)
             pendingURLContexts = nil
+            self.scene(scene, openURLContexts: urls)
         }
     }
 

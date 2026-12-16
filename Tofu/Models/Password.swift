@@ -53,7 +53,11 @@ class Password: Equatable, Hashable {
     var timeBased = false
     
     func valueForDate(_ date: Date) -> String {
-        let counter = timeBased ? UInt64(date.timeIntervalSince1970) / UInt64(period) : UInt64(self.counter)
+        let safePeriod = UInt64(max(1, period))
+        let rawTimestamp = date.timeIntervalSince1970
+        let safeTimestamp: UInt64 = (rawTimestamp.isFinite && rawTimestamp >= 0 && rawTimestamp < Double(UInt64.max))
+            ? UInt64(rawTimestamp) : 0
+        let counter: UInt64 = timeBased ? safeTimestamp / safePeriod : UInt64(max(0, self.counter))
         var input = counter.bigEndian
         let digest = UnsafeMutablePointer<UInt8>.allocate(capacity: algorithm.digestLength)
         defer { digest.deallocate() }
