@@ -24,8 +24,21 @@ class ExternalDataInterop {
         return (decodedContainer != nil)
     }
 
+    /// Minimum length required when encrypting new migration archives.
+    static let minimumExportPasscodeLength = 16
+
+    /// Validates that a passcode for newly encrypted migration exports meets minimum entropy requirements.
+    static func isStrongExportPasscode(_ passcode: String) -> Bool {
+        guard passcode.count >= minimumExportPasscodeLength else { return false }
+        guard !passcode.allSatisfy(\.isNumber) else { return false }
+        return Set(passcode).count >= 4
+    }
+
     /// Encrypt the given accounts with the given passcode. A random salt will be generated.
     func encryptedData(for accounts: [Account], with passcode: String) throws -> Data {
+        guard Self.isStrongExportPasscode(passcode) else {
+            throw ExternalDataInteropError.invalidPasscode
+        }
         let encodedAccounts = try NSKeyedArchiver.archivedData(withRootObject: accounts, requiringSecureCoding: true)
         let container = try EncryptedAccountContainer(encrypting: encodedAccounts,
                                                       with: .aesGCMWithSalted256BitSHAPBKDF2DerivedKey,
