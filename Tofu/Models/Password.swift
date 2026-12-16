@@ -1,5 +1,6 @@
 import Foundation
 import CommonCrypto
+import Darwin
 
 class Password: Equatable, Hashable {
 
@@ -55,12 +56,16 @@ class Password: Equatable, Hashable {
     func valueForDate(_ date: Date) -> String {
         let counter = timeBased ? UInt64(date.timeIntervalSince1970) / UInt64(period) : UInt64(self.counter)
         var input = counter.bigEndian
-        let digest = UnsafeMutablePointer<UInt8>.allocate(capacity: algorithm.digestLength)
-        defer { digest.deallocate() }
+        let digestLength = algorithm.digestLength
+        let digest = UnsafeMutablePointer<UInt8>.allocate(capacity: digestLength)
+        defer {
+            _ = memset_s(digest, digestLength, 0, digestLength)
+            digest.deallocate()
+        }
         secret.withUnsafeBytes { secretBytes in CCHmac(algorithm.hmacAlgorithm, secretBytes.baseAddress, secret.count, &input, MemoryLayout.size(ofValue: input), digest) }
-        let offset = digest[algorithm.digestLength - 1] & 0x0f
-        let digestData = Data(bytes: digest, count: algorithm.digestLength)
-        let bigEndianNumber = try! digestData.alignmentSafeLoad(fromByteOffset: Int(offset), as: UInt32.self)
+        let offset = Int(digest[digestLength - 1] & 0x0f)
+        var bigEndianNumber: UInt32 = 0
+        memcpy(&bigEndianNumber, digest.advanced(by: offset), MemoryLayout<UInt32>.size)
         let number = UInt32(bigEndian: bigEndianNumber) & 0x7fffffff
         return String(format: "%0\(digits)d", number % UInt32(pow(10, Float(digits))))
     }
