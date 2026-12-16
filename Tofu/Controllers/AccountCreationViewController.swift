@@ -1,11 +1,5 @@
 import UIKit
 
-private let formatter: NumberFormatter = {
-    let formatter = NumberFormatter()
-    formatter.numberStyle = .none
-    return formatter
-}()
-
 class AccountCreationViewController: UITableViewController, AlgorithmSelectionDelegate {
     @IBOutlet weak var doneItem: UIBarButtonItem!
     @IBOutlet weak var nameField: UITextField!
@@ -21,13 +15,34 @@ class AccountCreationViewController: UITableViewController, AlgorithmSelectionDe
     private var algorithm = Algorithm.sha1
     private var periodString: String?
     private var counterString: String?
-    private var period: Int? {
-        guard periodCounterField.text?.count ?? 0 > 0 else { return 30 }
-        return formatter.number(from: periodCounterField.text!)?.intValue
+    private var isSubmitting = false
+
+    private static func parseStrictInteger(_ text: String, in range: ClosedRange<Int>) -> Int? {
+        guard !text.isEmpty,
+              text.allSatisfy({ $0.isASCII && $0.isNumber }),
+              let value = Int(text),
+              range.contains(value) else {
+            return nil
+        }
+        return value
     }
+
+    private var decodedSecret: Data? {
+        guard let text = secretField.text, !text.isEmpty,
+              let data = Data(base32Encoded: text), !data.isEmpty else {
+            return nil
+        }
+        return data
+    }
+
+    private var period: Int? {
+        guard let text = periodCounterField.text, !text.isEmpty else { return 30 }
+        return Self.parseStrictInteger(text, in: 1...86_400)
+    }
+
     private var counter: Int? {
-        guard periodCounterField.text?.count ?? 0 > 0 else { return 0 }
-        return formatter.number(from: periodCounterField.text!)?.intValue
+        guard let text = periodCounterField.text, !text.isEmpty else { return 0 }
+        return Self.parseStrictInteger(text, in: 0...Int(Int32.max))
     }
 
     @IBAction func didPressCancel(_ sender: UIBarButtonItem) {
@@ -35,25 +50,42 @@ class AccountCreationViewController: UITableViewController, AlgorithmSelectionDe
     }
 
     @IBAction func didPressDone(_ sender: UIBarButtonItem) {
+        guard !isSubmitting, let secret = decodedSecret else {
+            validate()
+            return
+        }
+
         let password = Password()
         password.timeBased = timeBasedSwitch.isOn
         password.algorithm = algorithm
         password.digits = eightDigitsSwitch.isOn ? 8 : 6
-        password.secret = Data(base32Encoded: secretField.text!)!
+        password.secret = secret
 
         if timeBasedSwitch.isOn {
-            password.period = period!
+            guard let validPeriod = period else {
+                validate()
+                return
+            }
+            password.period = validPeriod
         } else {
-            password.counter = counter!
+            guard let validCounter = counter else {
+                validate()
+                return
+            }
+            password.counter = validCounter
         }
+
+        isSubmitting = true
+        doneItem.isEnabled = false
 
         let account = Account()
         account.name = nameField.text
         account.issuer = issuerField.text
         account.password = password
 
+        let delegate = self.delegate
         presentingViewController?.dismiss(animated: true) {
-            self.delegate?.createAccount(account)
+            delegate?.createAccount(account)
         }
     }
 
@@ -80,15 +112,15 @@ class AccountCreationViewController: UITableViewController, AlgorithmSelectionDe
                                 self.periodCounterField.placeholder = String(0)
                                 self.periodCounterField.text = self.counterString
                             }
-        }, completion: { _ in
-            self.validate()
-        })
+        }, completion: nil)
+        validate()
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         nameField.becomeFirstResponder()
         algorithmLabel.text = algorithm.name
+        validate()
     }
 
     override func prepare(for segue: UIStoryboardSegue, sender: Any?) {
@@ -100,8 +132,8 @@ class AccountCreationViewController: UITableViewController, AlgorithmSelectionDe
     }
 
     private func validate() {
-        doneItem.isEnabled = secretField.text?.count ?? 0 > 0 &&
-            Data(base32Encoded: secretField.text!) != nil &&
+        doneItem.isEnabled = !isSubmitting &&
+            decodedSecret != nil &&
             (timeBasedSwitch.isOn ? period != nil : counter != nil)
     }
 
