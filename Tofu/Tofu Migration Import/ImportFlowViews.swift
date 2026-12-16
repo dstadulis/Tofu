@@ -102,12 +102,17 @@ struct ImportConfirmationView: View {
 
     @State private var candidateAccounts: [CandidateAccount] = []
     @State private var importableAccounts: [Account] = []
+    @State private var isSubmitting: Bool = false
 
     func importAccounts() {
+        guard !isSubmitting else { return }
+        isSubmitting = true
         completionHandler(.confirm, context.withAccountsToImport(importableAccounts))
     }
 
     func cancelImport() {
+        guard !isSubmitting else { return }
+        isSubmitting = true
         completionHandler(.cancel, context)
     }
 
@@ -175,10 +180,10 @@ struct ImportConfirmationView: View {
                 Button(action: importAccounts, label: {
                     Text(.importAccountsButtonTitle(imageValue: Image(systemName: "arrow.down.doc")))
                 })
-                .disabled(importableAccounts.isEmpty)
+                .disabled(importableAccounts.isEmpty || isSubmitting)
             }(), secondaryButtons: [Button(action: cancelImport, label: {
                 Text(.cancelButtonTitle)
-            })])
+            }).disabled(isSubmitting)])
         }
         .background(Color.systemBackground)
         .navigationBarBackButtonHidden()

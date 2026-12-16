@@ -13,7 +13,11 @@ class MigrationImportController {
         weak var presentedMigrationFlowController: UIViewController? = nil
         let startStep = MigrationImportStep.collectPasscode(for: archiveData, existingAccounts: accounts)
 
+        var hasCompleted = false
         let flowCoordinator = FlowCoordinator<MigrationImportStep>(initialStep: startStep) { id, action, context in
+            guard !hasCompleted else { return }
+            hasCompleted = true
+
             // We can get URLs from the Inbox directory. Those should be deleted when we're done with them.
             if scopedUrl.url.isInAppInbox {
                 try? FileManager.default.removeItem(at: scopedUrl.url)
