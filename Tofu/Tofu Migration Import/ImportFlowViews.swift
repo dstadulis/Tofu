@@ -12,6 +12,11 @@ struct ImportPasscodeEnteringView: View {
 
     @State private var passcode: String = ""
     @State private var failedAttempts: Int = 0
+    @State private var isDecrypting: Bool = false
+    @State private var isLockedOut: Bool = false
+    @State private var decryptionTask: Task<Void, Never>?
+    @State private var unlockTask: Task<Void, Never>?
+    @FocusState private var isPasscodeFocused: Bool
 
     private struct Shake: GeometryEffect {
         var amount: CGFloat = 10.0
@@ -25,20 +30,55 @@ struct ImportPasscodeEnteringView: View {
         }
     }
 
-    private func commitPasscode(_ passcode: String) {
-        guard passcode.count == context.passcodeDigitCount else { return }
-        do {
-            let accounts = try dataInterop.decryptAccounts(from: context.encryptedImportAccounts, with: passcode)
-            completionHandler(.confirm, context.withDecryptedAccounts(accounts))
-        } catch {
-            let impactHeavy = UIImpactFeedbackGenerator(style: .heavy)
-            impactHeavy.impactOccurred()
-            withAnimation(.default) { failedAttempts += 1 }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.33, execute: { self.passcode = "" })
+    private func commitPasscode(_ candidate: String) {
+        guard !isDecrypting, !isLockedOut, !candidate.isEmpty else { return }
+
+        isDecrypting = true
+        let encryptedData = context.encryptedImportAccounts
+        let interop = dataInterop
+
+        decryptionTask?.cancel()
+        decryptionTask = Task.detached(priority: .userInitiated) {
+            let result: Result<[Account], Error> = Result {
+                try interop.decryptAccounts(from: encryptedData, with: candidate)
+            }
+            await MainActor.run {
+                guard !Task.isCancelled else { return }
+                decryptionTask = nil
+                isDecrypting = false
+                switch result {
+                case .success(let accounts):
+                    passcode = ""
+                    completionHandler(.confirm, context.withDecryptedAccounts(accounts))
+                case .failure:
+                    let impactHeavy = UIImpactFeedbackGenerator(style: .heavy)
+                    impactHeavy.impactOccurred()
+                    passcode = ""
+                    withAnimation(.default) { failedAttempts += 1 }
+                    if failedAttempts >= 3 {
+                        let backoffSeconds = Double(min(30, 1 << min(failedAttempts - 3, 5)))
+                        isLockedOut = true
+                        unlockTask?.cancel()
+                        unlockTask = Task {
+                            try? await Task.sleep(for: .seconds(backoffSeconds))
+                            guard !Task.isCancelled else { return }
+                            await MainActor.run {
+                                isLockedOut = false
+                                unlockTask = nil
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
     private func cancel() {
+        decryptionTask?.cancel()
+        decryptionTask = nil
+        unlockTask?.cancel()
+        unlockTask = nil
+        passcode = ""
         completionHandler(.cancel, context)
     }
 
@@ -55,8 +95,27 @@ struct ImportPasscodeEnteringView: View {
                         .font(.system(size: 15.0))
                         .multilineTextAlignment(.center)
 
-                    PasscodeView(digitCount: context.passcodeDigitCount, passcode: $passcode)
+                    SecureField("", text: $passcode)
+                        .textFieldStyle(.roundedBorder)
+                        .textContentType(.password)
+                        .autocorrectionDisabled(true)
+                        .textInputAutocapitalization(.never)
+                        .submitLabel(.done)
+                        .focused($isPasscodeFocused)
+                        .disabled(isDecrypting || isLockedOut)
+                        .onAppear { isPasscodeFocused = true }
+                        .onSubmit { commitPasscode(passcode) }
                         .modifier(Shake(animatableData: failedAttempts))
+
+                    Button(action: { commitPasscode(passcode) }) {
+                        if isDecrypting {
+                            ProgressView()
+                        } else {
+                            Text(.oKButtonTitle)
+                        }
+                    }
+                    .buttonStyle(.primaryBigButton)
+                    .disabled(isDecrypting || isLockedOut || passcode.isEmpty)
 
                     if failedAttempts > 0 {
                         Text(.migrationImportWrongPasscodeBody)
@@ -72,8 +131,13 @@ struct ImportPasscodeEnteringView: View {
             .frame(maxWidth: .infinity)
         }
         .background(Color.systemBackground)
-        .onChange(of: passcode) { commitPasscode($0) }
-        .onDisappear { passcode = "" }
+        .onDisappear {
+            decryptionTask?.cancel()
+            decryptionTask = nil
+            unlockTask?.cancel()
+            unlockTask = nil
+            passcode = ""
+        }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 if #available(iOS 26.0, *) {
