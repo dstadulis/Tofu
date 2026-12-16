@@ -2,6 +2,7 @@ import Foundation
 
 @objc(Account) class Account: NSObject, NSSecureCoding {
     static var supportsSecureCoding: Bool { return true }
+    static let validPeriodRange = 1...86_400
 
     /// This is a "pointer" to the account in the Keychain, and is set upon encode to/decode from such. It's not
     /// included in serialisation or equality checks, since it's not required for exporting to/importing from from
@@ -45,11 +46,11 @@ import Foundation
                 password.digits = digits
             case "issuer": issuer = queryItem.value
             case "counter":
-                guard let string = queryItem.value, let counter = Int(string) else { break }
+                guard let string = queryItem.value, let counter = Int(string), counter >= 0 else { return nil }
                 password.counter = counter
             case "period":
-                guard let string = queryItem.value, let period = Int(string) else { break }
-                if period < 1 { return nil }
+                guard let string = queryItem.value, let period = Int(string),
+                      Self.validPeriodRange.contains(period) else { return nil }
                 password.period = period
             default: break
             }
@@ -61,12 +62,16 @@ import Foundation
         guard let secret = coder.decodeObject(of: NSData.self, forKey: "secret") as? Data else { return nil }
         guard coder.containsValue(forKey: "algorithm") else { return nil }
         guard let algorithm = Algorithm(rawValue: coder.decodeInt32(forKey: "algorithm")) else { return nil }
+        let digits = Int(coder.decodeInt32(forKey: "digits"))
+        let counter = Int(coder.decodeInt64(forKey: "counter"))
+        let period = Int(coder.decodeInt64(forKey: "period"))
+        guard digits >= 6, digits <= 9, counter >= 0, Self.validPeriodRange.contains(period) else { return nil }
         password.algorithm = algorithm
         password.secret = secret
-        password.digits = Int(coder.decodeInt32(forKey: "digits"))
+        password.digits = digits
         password.timeBased = coder.decodeBool(forKey: "timeBased")
-        password.counter = Int(coder.decodeInt32(forKey: "counter"))
-        password.period = Int(coder.decodeInt32(forKey: "period"))
+        password.counter = counter
+        password.period = period
 
         name = coder.decodeObject(of: NSString.self, forKey: "name") as? String
         issuer = coder.decodeObject(of: NSString.self, forKey: "issuer") as? String
@@ -75,10 +80,10 @@ import Foundation
     func encode(with coder: NSCoder) {
         coder.encode(password.timeBased, forKey: "timeBased")
         coder.encode(password.algorithm.rawValue, forKey: "algorithm")
-        coder.encode(Int32(password.digits), forKey: "digits")
+        coder.encode(Int32(clamping: password.digits), forKey: "digits")
         coder.encode(password.secret, forKey: "secret")
-        coder.encode(Int32(password.counter), forKey: "counter")
-        coder.encode(Int32(password.period), forKey: "period")
+        coder.encode(Int64(max(0, password.counter)), forKey: "counter")
+        coder.encode(Int32(clamping: password.period), forKey: "period")
         coder.encode(name, forKey: "name")
         coder.encode(issuer, forKey: "issuer")
     }
