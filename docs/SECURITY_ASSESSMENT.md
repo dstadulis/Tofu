@@ -31,12 +31,12 @@ Chaining **5 independent defects** turns a single tapped hyperlink (`otpauth://`
 
 ```mermaid
 flowchart TD
-    A["External Link / QR / Photo / Archive / Manual Entry<br/>counter = -1 (or tofumigration / tofu2-migrate://)"] --> B["Account.init?(url:) / init?(coder:) / NumberFormatter<br/>No scheme check & no counter >= 0 check"]
-    B --> C["SceneDelegate.swift:52<br/>Zero confirmation modal before Keychain write"]
-    C --> D["Account.encode (Account.swift:80)<br/>Int32(-1) succeeds -> SecItemAdd persists to Keychain"]
-    D --> E["AccountsViewController inserts/loads row<br/>AccountCell -> Password.valueForDate (Password.swift:56)"]
-    E --> F["UInt64(self.counter) with counter = -1<br/>FATAL SWIFT TRAP (SIGTRAP)"]
-    F --> G["Every subsequent launch loads Keychain -> renders row -> SIGTRAP<br/>Permanent DoS lockout of ALL 2FA tokens"]
+    A["External Link / QR / Photo / Archive / Manual Entry (counter = -1)"] --> B["Account.init?(url:) / init?(coder:) / NumberFormatter (no scheme or counter >= 0 check)"]
+    B --> C["SceneDelegate.swift:52 (zero confirmation modal before Keychain write)"]
+    C --> D["Account.encode at Account.swift:80 (Int32(-1) persists to Keychain)"]
+    D --> E["AccountsViewController loads row -> AccountCell -> Password.valueForDate"]
+    E --> F["UInt64(self.counter) with counter = -1 -> FATAL SWIFT TRAP (SIGTRAP)"]
+    F --> G["Every subsequent launch loads Keychain and crashes -> Permanent 2FA DoS"]
 ```
 
 ### Ensemble Chain 2 — 6-Digit Vault Exfiltration via `Documents/Inbox/` Leak + Offline GPU Crack
@@ -50,19 +50,19 @@ flowchart TD
 
 ```mermaid
 sequenceDiagram
-    participant U as User (Search Active)
+    participant U as User - Search Active
     participant S as AccountSearchResultsVC
     participant C as AccountCell
     participant A as AccountsVC
     participant K as Keychain
     U->>C: Tap NEXT (counter = 5)
-    C->>C: Mutates account.password.counter = 6 IN MEMORY FIRST
+    C->>C: Mutates account.password.counter = 6 in memory first
     C->>S: delegate.updateAccount(account)
-    S->>A: (presentingViewController as! AccountUpdateDelegate).updateAccount(account)
-    A->>K: SecItemUpdate -> FAILS (errSecInteractionNotAllowed)
-    A->>A: self.present(tryAgainAlert) -> SILENTLY DROPPED (searchController presented!)
-    S->>C: Unconditionally calls cell.updateWithDate(Date()) -> renders counter = 6
-    Note over U,K: User logs in with counter=6; Keychain still holds 5 -> next launch reuses counter=5!
+    S->>A: presentingViewController.updateAccount(account)
+    A->>K: SecItemUpdate fails (errSecInteractionNotAllowed)
+    A->>A: self.present(tryAgainAlert) silently dropped (searchController active)
+    S->>C: Unconditionally calls cell.updateWithDate(Date()) and renders counter = 6
+    Note over U,K: User logs in with counter=6 while Keychain still holds 5, causing counter=5 reuse on relaunch
 ```
 
 ### Ensemble Chain 4 — SwiftUI `FlowCoordinator` Double-Tap Re-Entrancy -> Orphaned Keychain Items & Aliased Pointers
