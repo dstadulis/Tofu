@@ -1,4 +1,5 @@
 import UIKit
+import UniformTypeIdentifiers
 
 private struct CaseInsensitiveString: Hashable, ExpressibleByStringLiteral {
     let value: String
@@ -232,7 +233,14 @@ class AccountCell: UITableViewCell {
     override func copy(_ sender: Any?) {
         guard let labelText = valueLabel.text else { return }
 
-        UIPasteboard.general.string = labelText.replacingOccurrences(of: " ", with: "")
+        let code = labelText.replacingOccurrences(of: " ", with: "")
+        UIPasteboard.general.setItems(
+            [[UTType.utf8PlainText.identifier: code]],
+            options: [
+                .localOnly: true,
+                .expirationDate: Date().addingTimeInterval(60)
+            ]
+        )
     }
 
     override var canBecomeFirstResponder: Bool {
