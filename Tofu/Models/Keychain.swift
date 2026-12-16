@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 private enum KeychainEncodingVersion: UInt8 {
     case version1 = 1
@@ -63,6 +64,8 @@ private func accountWithPersistentRef(_ persistentRef: Data) -> Account? {
 }
 
 class Keychain {
+    private static let serviceName = "org.danielkennett.twofu.accounts"
+
     var accounts: [Account] {
         let query: [NSString: AnyObject] = [
             kSecClass: kSecClassGenericPassword,
@@ -79,36 +82,41 @@ class Keychain {
         guard let accountData = try? archivedDataForKeychainWithAccount(account) else { return false }
         let query: [NSString: AnyObject] = [
             kSecClass: kSecClassGenericPassword,
-            kSecAttrAccount: ProcessInfo().globallyUniqueString as AnyObject,
-            kSecAttrDescription: account.description as AnyObject,
+            kSecAttrService: Self.serviceName as AnyObject,
+            kSecAttrAccount: UUID().uuidString as AnyObject,
             kSecValueData: accountData as AnyObject,
-            kSecAttrAccessible: kSecAttrAccessibleWhenUnlocked,
-            kSecReturnPersistentRef: true as AnyObject,
+            kSecAttrAccessible: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+            kSecAttrSynchronizable: kCFBooleanFalse,
+            kSecReturnPersistentRef: kCFBooleanTrue,
         ]
         var result: AnyObject?
-        guard SecItemAdd(query as CFDictionary, &result) == errSecSuccess else { return false }
-        account.persistentRef = (result as! Data)
+        guard SecItemAdd(query as CFDictionary, &result) == errSecSuccess,
+              let persistentRef = result as? Data else { return false }
+        account.persistentRef = persistentRef
         return true
     }
 
     func updateAccount(_ account: Account) -> Bool {
-        guard let accountData = try? archivedDataForKeychainWithAccount(account) else { return false }
+        guard let persistentRef = account.persistentRef,
+              let accountData = try? archivedDataForKeychainWithAccount(account) else { return false }
         let query: [NSString: Any] = [
             kSecClass: kSecClassGenericPassword,
-            kSecValuePersistentRef: account.persistentRef!
+            kSecValuePersistentRef: persistentRef
         ]
         let attributes: [NSString: AnyObject] = [
-            kSecAttrDescription: account.description as AnyObject,
+            kSecAttrService: Self.serviceName as AnyObject,
+            kSecAttrDescription: "" as AnyObject,
             kSecValueData: accountData as AnyObject,
-            kSecAttrAccessible: kSecAttrAccessibleWhenUnlocked,
+            kSecAttrAccessible: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
         ]
         return SecItemUpdate(query as CFDictionary, attributes as CFDictionary) == errSecSuccess
     }
 
     func deleteAccount(_ account: Account) -> Bool {
+        guard let persistentRef = account.persistentRef else { return false }
         let query: [NSString: Any] = [
             kSecClass: kSecClassGenericPassword,
-            kSecValuePersistentRef: account.persistentRef!
+            kSecValuePersistentRef: persistentRef
         ]
         return SecItemDelete(query as CFDictionary) == errSecSuccess
     }
