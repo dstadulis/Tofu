@@ -36,8 +36,8 @@ class ExternalDataInterop {
     /// Attempt to decrypt the given accounts with using the given passcode.
     func decryptAccounts(from encryptedAccountData: Data, with passcode: String) throws -> [Account] {
 
-        guard let decodedContainer = try NSKeyedUnarchiver.unarchivedObject(ofClass: EncryptedAccountContainer.self,
-                                                                            from: encryptedAccountData) else {
+        guard let decodedContainer = try? NSKeyedUnarchiver.unarchivedObject(ofClass: EncryptedAccountContainer.self,
+                                                                             from: encryptedAccountData) else {
             throw ExternalDataInteropError.invalidData
         }
 
@@ -57,6 +57,9 @@ class ExternalDataInterop {
     @objc(EncryptedAccountContainer) private class EncryptedAccountContainer: NSObject, NSSecureCoding {
 
         static let supportsSecureCoding: Bool = true
+        private static let minimumRounds = 600_000
+        private static let maximumRounds = 10_000_000
+        private static let minimumSaltLength = 16
 
         enum Algorithm: Int {
             // AES-GCM with a 256-bit encryption key derived with PBKDF2 with the SHA256 pseudo-random algorithm.
@@ -68,7 +71,7 @@ class ExternalDataInterop {
         init(encrypting unEncryptedData: Data, with algorithm: Algorithm, password: String) throws {
 
             // 600k figure from https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#pbkdf2
-            self.rounds = 600_000
+            self.rounds = Self.minimumRounds
             self.algorithm = algorithm
 
             let (u1,u2,u3,u4,u5,u6,u7,u8,u9,u10,u11,u12,u13,u14,u15,u16) = UUID().uuid
@@ -81,10 +84,19 @@ class ExternalDataInterop {
         }
 
         required init?(coder: NSCoder) {
+            guard coder.containsValue(forKey: "rounds"),
+                  coder.containsValue(forKey: "algorithm") else {
+                return nil
+            }
             let rounds = coder.decodeInteger(forKey: "rounds")
-            guard rounds > 0, let salt = coder.decodeObject(of: NSData.self, forKey: "salt") as? Data,
+            guard rounds >= Self.minimumRounds,
+                  rounds <= Self.maximumRounds,
+                  UInt32(exactly: rounds) != nil,
+                  let salt = coder.decodeObject(of: NSData.self, forKey: "salt") as? Data,
+                  salt.count >= Self.minimumSaltLength,
                   let algorithm = Algorithm(rawValue: coder.decodeInteger(forKey: "algorithm")),
-                  let encryptedData = coder.decodeObject(of: NSData.self, forKey: "payload") as? Data else {
+                  let encryptedData = coder.decodeObject(of: NSData.self, forKey: "payload") as? Data,
+                  !encryptedData.isEmpty else {
                 return nil
             }
 
@@ -120,6 +132,12 @@ class ExternalDataInterop {
 
         /// Generate a PBKDF2 derived key from the given password, salt, and rounds.
         private func derivedPBKDF2Key(from password: String, salt saltData: Data, keySize: SymmetricKeySize, rounds: Int) throws -> Data {
+            guard rounds >= Self.minimumRounds,
+                  rounds <= Self.maximumRounds,
+                  let pbkdfRounds = UInt32(exactly: rounds),
+                  saltData.count >= Self.minimumSaltLength else {
+                throw ExternalDataInteropError.invalidData
+            }
 
             // To perform PBKDF2 key derivation, we need to use CommonCrypto, which isn't very Swift-y.
             let passwordData = Data(password.utf8)
@@ -128,12 +146,14 @@ class ExternalDataInterop {
             let derivedKeyByteLength = keySize.bitCount / 8
             var derivedKeyData = Data(repeating: 0, count: derivedKeyByteLength)
 
-            let derivationStatus: Int32 = derivedKeyData.withUnsafeMutableBytes { derivedKeyBytes in
-                saltData.withUnsafeBytes { saltBytes in
-                    let keyBuffer: UnsafeMutablePointer<UInt8> = derivedKeyBytes.baseAddress!.assumingMemoryBound(to: UInt8.self)
-                    let saltBuffer: UnsafePointer<UInt8> = saltBytes.baseAddress!.assumingMemoryBound(to: UInt8.self)
+            let derivationStatus: Int32 = try derivedKeyData.withUnsafeMutableBytes { derivedKeyBytes in
+                try saltData.withUnsafeBytes { saltBytes in
+                    guard let keyBuffer = derivedKeyBytes.baseAddress?.assumingMemoryBound(to: UInt8.self),
+                          let saltBuffer = saltBytes.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
+                        throw ExternalDataInteropError.invalidData
+                    }
                     return CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2), password, passwordData.count, saltBuffer, saltLength,
-                                                CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256), UInt32(rounds),
+                                                CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256), pbkdfRounds,
                                                 keyBuffer, derivedKeyByteLength)
                 }
             }
