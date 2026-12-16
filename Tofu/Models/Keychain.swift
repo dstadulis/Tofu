@@ -6,6 +6,7 @@ private enum KeychainEncodingVersion: UInt8 {
 }
 
 private func archivedDataForKeychainWithAccount(_ account: Account) throws -> Data {
+    guard !account.password.secret.isEmpty else { throw CocoaError(.coderInvalidValue) }
     let data = try NSKeyedArchiver.archivedData(withRootObject: account, requiringSecureCoding: true)
     let version: UInt8 = KeychainEncodingVersion.version2.rawValue
     var versionedData = Data([version])
@@ -29,6 +30,7 @@ private func unarchiveV1AccountWithData(_ data: Data) -> Account? {
     // slightly different encoding method (Accounts now conform to NSSecureCoding directly).
     guard let coder = try? NSKeyedUnarchiver(forReadingFrom: data),
           let secret = coder.decodeObject(of: NSData.self, forKey: "secret") as? Data,
+          !secret.isEmpty,
           coder.containsValue(forKey: "algorithm"),
           let algorithm = Algorithm(rawValue: coder.decodeInt32(forKey: "algorithm")) else { return nil }
 

@@ -35,11 +35,16 @@ class AccountCreationViewController: UITableViewController, AlgorithmSelectionDe
     }
 
     @IBAction func didPressDone(_ sender: UIBarButtonItem) {
+        guard let secretText = secretField.text,
+              let secret = Data(base32Encoded: secretText),
+              !secret.isEmpty else {
+            return
+        }
         let password = Password()
         password.timeBased = timeBasedSwitch.isOn
         password.algorithm = algorithm
         password.digits = eightDigitsSwitch.isOn ? 8 : 6
-        password.secret = Data(base32Encoded: secretField.text!)!
+        password.secret = secret
 
         if timeBasedSwitch.isOn {
             password.period = period!
@@ -100,8 +105,8 @@ class AccountCreationViewController: UITableViewController, AlgorithmSelectionDe
     }
 
     private func validate() {
-        doneItem.isEnabled = secretField.text?.count ?? 0 > 0 &&
-            Data(base32Encoded: secretField.text!) != nil &&
+        let secret = secretField.text.flatMap { Data(base32Encoded: $0) }
+        doneItem.isEnabled = (secret?.isEmpty == false) &&
             (timeBasedSwitch.isOn ? period != nil : counter != nil)
     }
 

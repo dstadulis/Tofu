@@ -14,11 +14,12 @@ private let byteMappings: [CountableRange<UInt8>] = [
 ]
 
 private func decode(byte encodedByte: UInt8) -> DecodedByte {
-    if encodedByte == padding { return .padding }
+    let normalizedByte = (encodedByte >= 97 && encodedByte <= 122) ? (encodedByte - 32) : encodedByte
+    if normalizedByte == padding { return .padding }
     var decodedStart: UInt8 = 0
     for range in byteMappings {
-        if range.contains(encodedByte) {
-            let result = decodedStart + (encodedByte - range.lowerBound)
+        if range.contains(normalizedByte) {
+            let result = decodedStart + (normalizedByte - range.lowerBound)
             return .valid(result)
         }
         decodedStart += range.upperBound - range.lowerBound
@@ -86,7 +87,7 @@ private func decoded(bytes encodedBytes: [UInt8]) -> [UInt8]? {
     }
 
     let characterCountIsValid = [0, 2, 4, 5, 7].contains(characterCount % 8)
-    let paddingCountIsValid = paddingCount == 0 || (characterCount + paddingCount) % 8 == 0
+    let paddingCountIsValid = paddingCount == 0 || (paddingCount < 8 && (characterCount + paddingCount) % 8 == 0)
     guard characterCountIsValid && paddingCountIsValid else { return nil }
 
     return decodedBytes
@@ -94,7 +95,7 @@ private func decoded(bytes encodedBytes: [UInt8]) -> [UInt8]? {
 
 extension Data {
     init?(base32Encoded string: String) {
-        let encodedBytes = Array(string.uppercased().utf8)
+        let encodedBytes = Array(string.utf8)
         guard let decodedBytes = decoded(bytes: encodedBytes) else { return nil }
         self.init(decodedBytes)
     }
