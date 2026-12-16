@@ -214,8 +214,8 @@ class AccountCell: UITableViewCell {
     }
 
     @objc func didPressButton(_ sender: UIButton) {
-        account.password.counter += 1
-        delegate?.updateAccount(account)
+        guard let account else { return }
+        delegate?.incrementCounter(for: account)
     }
 
     func updateWithDate(_ date: Date) {

@@ -4,6 +4,7 @@ private let accountCellIdentifier = "AccountCell"
 
 class AccountSearchResultsViewController: UITableViewController, AccountUpdateDelegate, UIEditMenuInteractionDelegate {
     @IBOutlet var emptyView: UIView!
+    weak var updateDelegate: AccountUpdateDelegate?
 
     private lazy var editMenuInteraction: UIEditMenuInteraction = {
         return UIEditMenuInteraction(delegate: self)
@@ -114,12 +115,34 @@ class AccountSearchResultsViewController: UITableViewController, AccountUpdateDe
     }
     
     // MARK: AccountUpdateDelegate
-    
-    func updateAccount(_ account: Account) {
-        (presentingViewController as! AccountUpdateDelegate).updateAccount(account)
-        let row = accounts.firstIndex { $0 === account }!
+
+    @discardableResult
+    func updateAccount(_ account: Account) -> Bool {
+        guard let delegate = updateDelegate ?? (presentingViewController as? AccountUpdateDelegate),
+              delegate.updateAccount(account) else {
+            return false
+        }
+        refreshVisibleCell(for: account)
+        return true
+    }
+
+    @discardableResult
+    func incrementCounter(for account: Account) -> Bool {
+        guard let delegate = updateDelegate ?? (presentingViewController as? AccountUpdateDelegate),
+              delegate.incrementCounter(for: account) else {
+            return false
+        }
+        refreshVisibleCell(for: account)
+        return true
+    }
+
+    func refreshVisibleCell(for account: Account, at date: Date = Date()) {
+        guard let accounts,
+              let row = accounts.firstIndex(where: { $0 === account }) else {
+            return
+        }
         let indexPath = IndexPath(row: row, section: 0)
         guard let cell = tableView.cellForRow(at: indexPath) as? AccountCell else { return }
-        cell.updateWithDate(Date())
+        cell.updateWithDate(date)
     }
 }
