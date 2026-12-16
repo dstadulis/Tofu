@@ -1,4 +1,6 @@
 import XCTest
+import SwiftUI
+import UIKit
 @testable import Tofu
 
 class AccountTests: XCTestCase {
@@ -114,5 +116,91 @@ class AccountTests: XCTestCase {
         account.name =  ""
         account.issuer = ""
         XCTAssertEqual(account.description, "")
+    }
+
+    @MainActor
+    func testAppDelegateDisallowsThirdPartyKeyboardExtension() {
+        let delegate: UIApplicationDelegate = AppDelegate()
+        let allowsKeyboard = delegate.application?(
+            UIApplication.shared,
+            shouldAllowExtensionPointIdentifier: .keyboard
+        ) ?? true
+        XCTAssertFalse(allowsKeyboard, "AppDelegate must disallow third-party keyboard extensions")
+
+        let shareExtension = UIApplication.ExtensionPointIdentifier(rawValue: "com.apple.share-services")
+        let allowsOther = delegate.application?(
+            UIApplication.shared,
+            shouldAllowExtensionPointIdentifier: shareExtension
+        )
+        XCTAssertEqual(allowsOther, true, "AppDelegate must allow non-keyboard extension points")
+    }
+
+    @MainActor
+    func testSceneDelegateInstallsAndRemovesPrivacyCover() throws {
+        let windowScene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: windowScene)
+        if window.bounds.isEmpty {
+            window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        }
+        window.rootViewController = UIViewController()
+        window.layoutIfNeeded()
+
+        let sceneDelegate = SceneDelegate()
+        sceneDelegate.window = window
+        let baselineSubviewCount = window.subviews.count
+
+        sceneDelegate.sceneWillResignActive(windowScene)
+        XCTAssertEqual(window.subviews.count, baselineSubviewCount + 1, "sceneWillResignActive must add a privacy cover")
+
+        let coverView = try XCTUnwrap(window.subviews.last)
+        XCTAssertEqual(coverView.frame, window.bounds)
+        XCTAssertFalse(coverView.isHidden)
+        XCTAssertGreaterThan(coverView.alpha, 0)
+
+        sceneDelegate.sceneWillResignActive(windowScene)
+        XCTAssertEqual(window.subviews.count, baselineSubviewCount + 1, "Privacy cover installation must be idempotent")
+
+        sceneDelegate.sceneDidBecomeActive(windowScene)
+        XCTAssertEqual(window.subviews.count, baselineSubviewCount, "sceneDidBecomeActive must remove the privacy cover")
+        XCTAssertNil(coverView.superview)
+    }
+
+    @MainActor
+    func testPasscodeViewUsesSecureTextField() throws {
+        let windowScene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let previousKeyWindow = windowScene.keyWindow
+        let window = UIWindow(windowScene: windowScene)
+        if window.bounds.isEmpty {
+            window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        }
+        let host = UIHostingController(rootView: PasscodeView(digitCount: 6, passcode: .constant("")))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previousKeyWindow?.makeKeyAndVisible()
+        }
+
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        CATransaction.flush()
+
+        let renderPass = expectation(description: "SwiftUI layout pass")
+        DispatchQueue.main.async { renderPass.fulfill() }
+        wait(for: [renderPass], timeout: 1.0)
+        host.view.layoutIfNeeded()
+
+        func findTextField(in view: UIView) -> UITextField? {
+            if let textField = view as? UITextField { return textField }
+            for subview in view.subviews {
+                if let found = findTextField(in: subview) { return found }
+            }
+            return nil
+        }
+
+        let textField = try XCTUnwrap(findTextField(in: host.view), "Expected PasscodeView to host a UITextField")
+        XCTAssertTrue(textField.isSecureTextEntry, "PasscodeView must back input with SecureField")
+        XCTAssertEqual(textField.autocorrectionType, .no, "PasscodeView must disable autocorrection")
     }
 }

@@ -224,11 +224,13 @@ struct PasscodeView: View {
             }
 
             // Hidden field to receive text
-            TextField("", text: $internalPasscode)
+            SecureField("", text: $internalPasscode)
                 .multilineTextAlignment(.center)
                 .accentColor(.clear)
                 .foregroundColor(.clear)
                 .keyboardType(.numberPad)
+                .autocorrectionDisabled(true)
+                .textInputAutocapitalization(.never)
                 .focused($focused)
                 .opacity(0.05)
                 .frame(height: 50.0)
