@@ -14,47 +14,76 @@ import Foundation
     override init() {}
 
     init?(url: URL) {
-        let label = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard let host = url.host, host == "hotp" || host == "totp" else { return nil }
-        let labelComponents = label.components(separatedBy: ":")
-        guard labelComponents.count > 0,
-            let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-            let queryItems = components.queryItems,
-            queryItems.count > 0
-            else { return nil }
+        guard url.scheme?.lowercased() == "otpauth" else { return nil }
+        guard let host = url.host?.lowercased(), host == "hotp" || host == "totp" else { return nil }
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let queryItems = components.queryItems,
+              !queryItems.isEmpty
+              else { return nil }
 
-        name = labelComponents.last?.trimmingCharacters(in: CharacterSet.whitespaces)
-        issuer = labelComponents.count > 1 ? labelComponents.first : nil
+        let rawPath = url.path
+        let label = rawPath.hasPrefix("/") ? String(rawPath.dropFirst()) : rawPath
+        if let colonIndex = label.firstIndex(of: ":") {
+            let labelIssuer = String(label[..<colonIndex]).trimmingCharacters(in: .whitespaces)
+            name = String(label[label.index(after: colonIndex)...]).trimmingCharacters(in: .whitespaces)
+            issuer = labelIssuer.isEmpty ? nil : labelIssuer
+        } else {
+            name = label.trimmingCharacters(in: .whitespaces)
+            issuer = nil
+        }
+
         password.timeBased = host == "totp"
+        var seenParameters = Set<String>()
         for queryItem in queryItems {
-            switch queryItem.name {
+            let parameterName = queryItem.name.lowercased()
+            switch parameterName {
             case "secret":
-                guard let secretString = queryItem.value,
-                    let secret = Data(base32Encoded: secretString)
-                    else { break }
+                guard seenParameters.insert(parameterName).inserted,
+                      let secretString = queryItem.value,
+                      let secret = Data(base32Encoded: secretString),
+                      !secret.isEmpty else { return nil }
                 password.secret = secret
             case "algorithm":
-                switch queryItem.value {
-                case .some("SHA256"): password.algorithm = .sha256
-                case .some("SHA512"): password.algorithm = .sha512
-                default: break
+                guard seenParameters.insert(parameterName).inserted,
+                      let value = queryItem.value?.uppercased() else { return nil }
+                switch value {
+                case "SHA1": password.algorithm = .sha1
+                case "SHA256": password.algorithm = .sha256
+                case "SHA512": password.algorithm = .sha512
+                default: return nil
                 }
             case "digits":
-                guard let string = queryItem.value, let digits = Int(string) else { break }
-                if digits < 6 || digits > 9 { return nil }
+                guard seenParameters.insert(parameterName).inserted,
+                      let string = queryItem.value,
+                      let digits = Int(string),
+                      (6...9).contains(digits) else { return nil }
                 password.digits = digits
-            case "issuer": issuer = queryItem.value
+            case "issuer":
+                guard seenParameters.insert(parameterName).inserted,
+                      let queryIssuer = queryItem.value?.trimmingCharacters(in: .whitespaces),
+                      !queryIssuer.isEmpty else { return nil }
+                if let labelIssuer = issuer,
+                   labelIssuer.caseInsensitiveCompare(queryIssuer) != .orderedSame {
+                    return nil
+                }
+                issuer = queryIssuer
             case "counter":
-                guard let string = queryItem.value, let counter = Int(string) else { break }
+                guard seenParameters.insert(parameterName).inserted,
+                      let string = queryItem.value,
+                      let counter = Int(string),
+                      counter >= 0 else { return nil }
                 password.counter = counter
             case "period":
-                guard let string = queryItem.value, let period = Int(string) else { break }
-                if period < 1 { return nil }
+                guard seenParameters.insert(parameterName).inserted,
+                      let string = queryItem.value,
+                      let period = Int(string),
+                      (1...86_400).contains(period) else { return nil }
                 password.period = period
-            default: break
+            default:
+                break
             }
         }
-        if password.secret.count == 0 { return nil }
+        if password.secret.isEmpty { return nil }
     }
 
     required init?(coder: NSCoder) {

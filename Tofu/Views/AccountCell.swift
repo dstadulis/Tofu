@@ -142,8 +142,11 @@ private func image(for account: Account) -> UIImage? {
 
     // Scanning Mailchimp's QR codes generates accounts without issuers and with names similar to this: username@us20.admin.mailchimp.com
     if let name = account.name,
-       name.contains("admin.mailchimp.com") {
-        return UIImage(named: "Mailchimp")!
+       let atIndex = name.lastIndex(of: "@") {
+        let domain = name[name.index(after: atIndex)...].lowercased()
+        if domain == "admin.mailchimp.com" || domain.hasSuffix(".admin.mailchimp.com") {
+            return UIImage(named: "Mailchimp")!
+        }
     }
 
     return nil
