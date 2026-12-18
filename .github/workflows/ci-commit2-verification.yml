@@ -17,7 +17,7 @@ concurrency:
 jobs:
   commit2-passing-fixes:
     name: "PR #${{ matrix.pr }} (${{ matrix.vuln }}) — Commit 2"
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 25
     strategy:
       fail-fast: false
