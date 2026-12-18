@@ -96,11 +96,16 @@ jobs:
           persist-credentials: false
 
       - name: Verify exact Commit 2 SHA
+        shell: bash
         env:
           TARGET_SHA: ${{ matrix.sha }}
         run: |
           set -euo pipefail
-          git checkout --detach -- "${TARGET_SHA}"
+          if [[ ! "${TARGET_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Invalid TARGET_SHA format: ${TARGET_SHA}" >&2
+            exit 1
+          fi
+          git checkout --detach "${TARGET_SHA}"
           actual_sha="$(git rev-parse HEAD)"
           if [ "${actual_sha}" != "${TARGET_SHA}" ]; then
             echo "SHA mismatch: expected ${TARGET_SHA}, got ${actual_sha}" >&2
