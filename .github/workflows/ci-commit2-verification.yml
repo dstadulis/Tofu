@@ -1,0 +1,144 @@
+# SPDX-License-Identifier: ISC
+name: "Phase 2 — Commit 2 Remediations (CI Must Pass)"
+
+on:
+  push:
+    branches:
+      - "ci/two-phase-validation"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "phase2-commit2-${{ github.ref }}"
+  cancel-in-progress: false
+
+jobs:
+  commit2-passing-fixes:
+    name: "PR #${{ matrix.pr }} (${{ matrix.vuln }}) — Commit 2"
+    runs-on: macos-26
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pr: 1
+            vuln: VULN-03
+            branch: sec/vuln-03-migration-kdf-bounds
+            sha: ac2a3a331afe4b75d71daaa56cb071abff6b14e1
+          - pr: 2
+            vuln: VULN-06
+            branch: sec/vuln-06-empty-secret-base32
+            sha: 7cb71142bfcac96ab336eff3dd71cde5914c5b73
+          - pr: 3
+            vuln: VULN-13
+            branch: sec/vuln-13-keychain-secrecy
+            sha: 7baa27fa54a94bff6b2ca5aa97a18a616d110bc8
+          - pr: 4
+            vuln: VULN-17
+            branch: sec/vuln-17-migration-aad-csprng-zeroize
+            sha: 4c6ceab917f655d6bba5135fa73ad07e0d747089
+          - pr: 5
+            vuln: VULN-20
+            branch: sec/vuln-20-inbox-symlink-cleanup
+            sha: 894ef00ba2f7980d092f46657ce69d2a1e2abb9e
+          - pr: 6
+            vuln: VULN-11
+            branch: sec/vuln-11-privacy-curtain-keyboard
+            sha: 59618654c7ab105648a1107878dcba383526ba51
+          - pr: 7
+            vuln: VULN-14
+            branch: sec/vuln-14-security-scoped-url-lifecycle
+            sha: fca556930915f8f0ae65281c1bd31f507c63e4fa
+          - pr: 8
+            vuln: VULN-22
+            branch: sec/vuln-22-pasteboard-local-expiring
+            sha: 7996026762b7e54632a91379159e1734017a382f
+          - pr: 9
+            vuln: VULN-23
+            branch: sec/vuln-23-secret-retention-leaks
+            sha: 9dd3611ec7a87b0914e40075777443d21697dd11
+          - pr: 10
+            vuln: VULN-08
+            branch: sec/vuln-08-hotp-counter-desync
+            sha: 11f6c0e21eeb6186b61a7a09cd11e32c762c7f53
+          - pr: 11
+            vuln: VULN-01
+            branch: sec/vuln-01-launch-brick-url-confirmation
+            sha: 35ba8a28159991e57aa5b7ffa117a18d273056d5
+          - pr: 12
+            vuln: VULN-02
+            branch: sec/vuln-02-migration-passphrase-strength
+            sha: c26fca9090c5e005aeb24bac2219163b66c078b2
+          - pr: 13
+            vuln: VULN-05
+            branch: sec/vuln-05-counter-period-overflow
+            sha: 109f5d8b930900f71cf4c4ca91b780a85de7353a
+          - pr: 14
+            vuln: VULN-07
+            branch: sec/vuln-07-otpauth-parser-hardening
+            sha: d8a874f3e8669eb5b1fbf4390c91196e8b2c46e5
+          - pr: 15
+            vuln: VULN-09
+            branch: sec/vuln-09-flowcoordinator-reentrancy
+            sha: 4779f84691ea9277d20eb3c5b00ca5e69d5b14bf
+          - pr: 16
+            vuln: VULN-10
+            branch: sec/vuln-10-manual-entry-validation
+            sha: 38421df84b25367a840875646dbd0db27b5517eb
+    steps:
+      - name: Checkout PR branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.branch }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify exact Commit 2 SHA
+        env:
+          TARGET_SHA: ${{ matrix.sha }}
+        run: |
+          set -euo pipefail
+          git checkout --detach -- "${TARGET_SHA}"
+          actual_sha="$(git rev-parse HEAD)"
+          if [ "${actual_sha}" != "${TARGET_SHA}" ]; then
+            echo "SHA mismatch: expected ${TARGET_SHA}, got ${actual_sha}" >&2
+            exit 1
+          fi
+
+      - name: Run TofuTests on iOS Simulator (expect full pass)
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          xcode26_apps=(/Applications/Xcode_26*.app)
+          if [ "${#xcode26_apps[@]}" -gt 0 ]; then
+            selected_xcode="$(printf '%s\n' "${xcode26_apps[@]}" | sort -V | tail -n 1)"
+            echo "Selecting Xcode: ${selected_xcode}"
+            sudo xcode-select -s "${selected_xcode}/Contents/Developer"
+          fi
+          xcodebuild -version
+          xcrun simctl list runtimes
+          SIM_UDID="$(python3 -c '
+          import json, subprocess, sys
+          data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
+          runtimes = sorted([r for r in data["devices"] if "SimRuntime.iOS-" in r], reverse=True)
+          for rt in runtimes:
+              iphones = [d for d in data["devices"][rt] if d.get("isAvailable") and "iPhone" in d.get("name", "")]
+              if iphones:
+                  print(iphones[0]["udid"])
+                  sys.exit(0)
+          sys.exit(1)
+          ')"
+          echo "Selected Simulator UDID: ${SIM_UDID}"
+          xcrun simctl boot "${SIM_UDID}" || true
+          xcrun simctl bootstatus "${SIM_UDID}" -b
+          xcodebuild test \
+            -project Tofu.xcodeproj \
+            -scheme Tofu \
+            -destination "id=${SIM_UDID}" \
+            -only-testing:TofuTests \
+            -skipPackagePluginValidation \
+            CODE_SIGN_IDENTITY=- \
+            DEVELOPMENT_TEAM=""
