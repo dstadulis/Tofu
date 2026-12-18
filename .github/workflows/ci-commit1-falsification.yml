@@ -92,7 +92,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ matrix.branch }}
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
 
       - name: Detach to exact Commit 1 SHA and verify test-only scope
@@ -111,9 +111,13 @@ jobs:
             echo "SHA mismatch: expected ${TARGET_SHA}, got ${actual_sha}" >&2
             exit 1
           fi
-          changed_files="$(git show --name-only --pretty="" HEAD)"
+          changed_files="$(git diff --name-only HEAD~1 HEAD)"
           echo "Commit 1 changed files:"
           echo "${changed_files}"
+          if [ -z "${changed_files}" ]; then
+            echo "Commit 1 changed no files" >&2
+            exit 1
+          fi
           while IFS= read -r path; do
             case "${path}" in
               TofuTests/*) ;;
