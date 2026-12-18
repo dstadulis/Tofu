@@ -12,126 +12,26 @@ permissions:
 
 concurrency:
   group: "phase1-commit1-${{ github.ref }}"
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   commit1-failing-tests:
-    name: "PR #${{ matrix.pr }} (${{ matrix.vuln }}) — Commit 1"
+    name: "Phase 1 — All 16 PR Commit 1 Failing Tests"
     runs-on: macos-15
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - pr: 1
-            vuln: VULN-03
-            branch: sec/vuln-03-migration-kdf-bounds
-            sha: 64f59430ed7d69273957a90024150cdc758a3067
-          - pr: 2
-            vuln: VULN-06
-            branch: sec/vuln-06-empty-secret-base32
-            sha: 0767cafe1956ad929d6a8b79f68d97bec4247767
-          - pr: 3
-            vuln: VULN-13
-            branch: sec/vuln-13-keychain-secrecy
-            sha: f23cb6b11e9ecfb1d4cf42fd48aabfa8e886f3d1
-          - pr: 4
-            vuln: VULN-17
-            branch: sec/vuln-17-migration-aad-csprng-zeroize
-            sha: 867ecd5083cffbd0e1b1ba1fa3cd471b69c8b230
-          - pr: 5
-            vuln: VULN-20
-            branch: sec/vuln-20-inbox-symlink-cleanup
-            sha: bc9f975656c8c5e40d7252c6dc705cee8949b7ea
-          - pr: 6
-            vuln: VULN-11
-            branch: sec/vuln-11-privacy-curtain-keyboard
-            sha: 72ffc2acd8d512e5a36ace735b37e566ec6efddf
-          - pr: 7
-            vuln: VULN-14
-            branch: sec/vuln-14-security-scoped-url-lifecycle
-            sha: 2c1468993359cfa6acb7f62eafbb9ffd225deeff
-          - pr: 8
-            vuln: VULN-22
-            branch: sec/vuln-22-pasteboard-local-expiring
-            sha: 41cd60fdbaca9c994eb5a0b8e79b5d5a48ed8f63
-          - pr: 9
-            vuln: VULN-23
-            branch: sec/vuln-23-secret-retention-leaks
-            sha: 960605c989ee3c2fc5d65f7c8ebc0845a82eea16
-          - pr: 10
-            vuln: VULN-08
-            branch: sec/vuln-08-hotp-counter-desync
-            sha: 514daa02de7bc0fe8afd5fc8e9d1bb0b72e11116
-          - pr: 11
-            vuln: VULN-01
-            branch: sec/vuln-01-launch-brick-url-confirmation
-            sha: c88c9de71c6b6ec5f3a1c4edfeea275e3c92f5b8
-          - pr: 12
-            vuln: VULN-02
-            branch: sec/vuln-02-migration-passphrase-strength
-            sha: 59b10df46ff52c87060fdaf82e26ed5c2605d5a6
-          - pr: 13
-            vuln: VULN-05
-            branch: sec/vuln-05-counter-period-overflow
-            sha: 47decba966d98e4f8461fd9f5608321aff05f7e2
-          - pr: 14
-            vuln: VULN-07
-            branch: sec/vuln-07-otpauth-parser-hardening
-            sha: 7b0965f00b62fb1bd4590395590c1177836f0730
-          - pr: 15
-            vuln: VULN-09
-            branch: sec/vuln-09-flowcoordinator-reentrancy
-            sha: fb0a133dad96439df1f55ee928d484710fc707f2
-          - pr: 16
-            vuln: VULN-10
-            branch: sec/vuln-10-manual-entry-validation
-            sha: 098188229c1335df62a6fede729c552f9cc94400
+    timeout-minutes: 45
     steps:
-      - name: Checkout PR branch
+      - name: Checkout repository with all PR branches
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ matrix.branch }}
-          fetch-depth: 3
+          fetch-depth: 0
           persist-credentials: false
 
-      - name: Detach to exact Commit 1 SHA and verify test-only scope
-        shell: bash
-        env:
-          TARGET_SHA: ${{ matrix.sha }}
-        run: |
-          set -euo pipefail
-          if [[ ! "${TARGET_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "Invalid TARGET_SHA format: ${TARGET_SHA}" >&2
-            exit 1
-          fi
-          git checkout --detach "${TARGET_SHA}"
-          actual_sha="$(git rev-parse HEAD)"
-          if [ "${actual_sha}" != "${TARGET_SHA}" ]; then
-            echo "SHA mismatch: expected ${TARGET_SHA}, got ${actual_sha}" >&2
-            exit 1
-          fi
-          changed_files="$(git diff --name-only HEAD~1 HEAD)"
-          echo "Commit 1 changed files:"
-          echo "${changed_files}"
-          if [ -z "${changed_files}" ]; then
-            echo "Commit 1 changed no files" >&2
-            exit 1
-          fi
-          while IFS= read -r path; do
-            case "${path}" in
-              TofuTests/*) ;;
-              *)
-                echo "Commit 1 modified non-test file: ${path}" >&2
-                exit 1
-                ;;
-            esac
-          done <<< "${changed_files}"
-
-      - name: Run TofuTests on iOS Simulator (expect genuine test failure)
+      - name: Prepare Xcode 26 and iOS Simulator
         shell: bash
         run: |
           set -euo pipefail
+          install -m 0755 .github/scripts/run-pr-test.sh /tmp/run-pr-test.sh
+          git fetch --no-tags origin '+refs/heads/sec/*:refs/remotes/origin/sec/*'
           shopt -s nullglob
           xcode26_apps=(/Applications/Xcode_26*.app)
           if [ "${#xcode26_apps[@]}" -gt 0 ]; then
@@ -155,11 +55,174 @@ jobs:
           echo "Selected Simulator UDID: ${SIM_UDID}"
           xcrun simctl boot "${SIM_UDID}" || true
           xcrun simctl bootstatus "${SIM_UDID}" -b
-          xcodebuild test \
-            -project Tofu.xcodeproj \
-            -scheme Tofu \
-            -destination "id=${SIM_UDID}" \
-            -only-testing:TofuTests \
-            -skipPackagePluginValidation \
-            CODE_SIGN_IDENTITY=- \
-            DEVELOPMENT_TEAM=""
+          {
+            echo "SIM_UDID=${SIM_UDID}"
+            echo "DD_DIR=/tmp/tofu-dd"
+            echo "PHASE=commit1"
+            echo "RESULTS_LOG=/tmp/phase1-results.log"
+          } >> "${GITHUB_ENV}"
+          {
+            echo "### Phase 1 — Commit 1 Falsification Results (Expected: TEST FAILED)"
+            echo ""
+            echo "| PR | Finding | Commit 1 SHA | Exit | Verdict | XCTest Summary |"
+            echo "| :--- | :--- | :--- | :---: | :--- | :--- |"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: "PR #1 (VULN-03) — Commit 1"
+        continue-on-error: true
+        shell: bash
+        env:
+          PR_NUM: "1"
+          VULN_ID: "VULN-03"
+          TARGET_SHA: "64f59430ed7d69273957a90024150cdc758a3067"
+        run: /tmp/run-pr-test.sh
+
+      - name: "PR #2 (VULN-06) — Commit 1"
+        continue-on-error: true
+        shell: bash
+        env:
+          PR_NUM: "2"
+          VULN_ID: "VULN-06"
+          TARGET_SHA: "0767cafe1956ad929d6a8b79f68d97bec4247767"
+        run: /tmp/run-pr-test.sh
+
+      - name: "PR #3 (VULN-13) — Commit 1"
+        continue-on-error: true
+        shell: bash
+        env:
+          PR_NUM: "3"
+          VULN_ID: "VULN-13"
+          TARGET_SHA: "f23cb6b11e9ecfb1d4cf42fd48aabfa8e886f3d1"
+        run: /tmp/run-pr-test.sh
+
+      - name: "PR #4 (VULN-17) — Commit 1"
+        continue-on-error: true
+        shell: bash
+        env:
+          PR_NUM: "4"
+          VULN_ID: "VULN-17"
+          TARGET_SHA: "867ecd5083cffbd0e1b1ba1fa3cd471b69c8b230"
+        run: /tmp/run-pr-test.sh
+
+      - name: "PR #5 (VULN-20) — Commit 1"
+        continue-on-error: true
+        shell: bash
+        env:
+          PR_NUM: "5"
+          VULN_ID: "VULN-20"
+          TARGET_SHA: "bc9f975656c8c5e40d7252c6dc705cee8949b7ea"
+        run: /tmp/run-pr-test.sh
+
+      - name: "PR #6 (VULN-11) — Commit 1"
+        continue-on-error: true
+        shell: bash
+        env:
+          PR_NUM: "6"
+          VULN_ID: "VULN-11"
+          TARGET_SHA: "72ffc2acd8d512e5a36ace735b37e566ec6efddf"
+        run: /tmp/run-pr-test.sh
+
+      - name: "PR #7 (VULN-14) — Commit 1"
+        continue-on-error: true
+        shell: bash
+        env:
+          PR_NUM: "7"
+          VULN_ID: "VULN-14"
+          TARGET_SHA: "2c1468993359cfa6acb7f62eafbb9ffd225deeff"
+        run: /tmp/run-pr-test.sh
+
+      - name: "PR #8 (VULN-22) — Commit 1"
+        continue-on-error: true
+        shell: bash
+        env:
+          PR_NUM: "8"
+          VULN_ID: "VULN-22"
+          TARGET_SHA: "41cd60fdbaca9c994eb5a0b8e79b5d5a48ed8f63"
+        run: /tmp/run-pr-test.sh
+
+      - name: "PR #9 (VULN-23) — Commit 1"
+        continue-on-error: true
+        shell: bash
+        env:
+          PR_NUM: "9"
+          VULN_ID: "VULN-23"
+          TARGET_SHA: "960605c989ee3c2fc5d65f7c8ebc0845a82eea16"
+        run: /tmp/run-pr-test.sh
+
+      - name: "PR #10 (VULN-08) — Commit 1"
+        continue-on-error: true
+        shell: bash
+        env:
+          PR_NUM: "10"
+          VULN_ID: "VULN-08"
+          TARGET_SHA: "514daa02de7bc0fe8afd5fc8e9d1bb0b72e11116"
+        run: /tmp/run-pr-test.sh
+
+      - name: "PR #11 (VULN-01) — Commit 1"
+        continue-on-error: true
+        shell: bash
+        env:
+          PR_NUM: "11"
+          VULN_ID: "VULN-01"
+          TARGET_SHA: "c88c9de71c6b6ec5f3a1c4edfeea275e3c92f5b8"
+        run: /tmp/run-pr-test.sh
+
+      - name: "PR #12 (VULN-02) — Commit 1"
+        continue-on-error: true
+        shell: bash
+        env:
+          PR_NUM: "12"
+          VULN_ID: "VULN-02"
+          TARGET_SHA: "59b10df46ff52c87060fdaf82e26ed5c2605d5a6"
+        run: /tmp/run-pr-test.sh
+
+      - name: "PR #13 (VULN-05) — Commit 1"
+        continue-on-error: true
+        shell: bash
+        env:
+          PR_NUM: "13"
+          VULN_ID: "VULN-05"
+          TARGET_SHA: "47decba966d98e4f8461fd9f5608321aff05f7e2"
+        run: /tmp/run-pr-test.sh
+
+      - name: "PR #14 (VULN-07) — Commit 1"
+        continue-on-error: true
+        shell: bash
+        env:
+          PR_NUM: "14"
+          VULN_ID: "VULN-07"
+          TARGET_SHA: "7b0965f00b62fb1bd4590395590c1177836f0730"
+        run: /tmp/run-pr-test.sh
+
+      - name: "PR #15 (VULN-09) — Commit 1"
+        continue-on-error: true
+        shell: bash
+        env:
+          PR_NUM: "15"
+          VULN_ID: "VULN-09"
+          TARGET_SHA: "fb0a133dad96439df1f55ee928d484710fc707f2"
+        run: /tmp/run-pr-test.sh
+
+      - name: "PR #16 (VULN-10) — Commit 1"
+        continue-on-error: true
+        shell: bash
+        env:
+          PR_NUM: "16"
+          VULN_ID: "VULN-10"
+          TARGET_SHA: "098188229c1335df62a6fede729c552f9cc94400"
+        run: /tmp/run-pr-test.sh
+
+      - name: Verify all 16 Commit 1 tests failed and emit CI failure status
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat "${RESULTS_LOG}"
+          total="$(wc -l < "${RESULTS_LOG}" | tr -d ' ')"
+          failed="$(grep -c '|65|TEST FAILED|' "${RESULTS_LOG}" || true)"
+          echo "Phase 1 summary: ${failed}/${total} PR Commit 1 runs exited 65 with ** TEST FAILED **"
+          if [[ "${total}" -ne 16 || "${failed}" -ne 16 ]]; then
+            echo "::error::Expected 16/16 Commit 1 runs to fail with TEST FAILED, got ${failed}/${total}"
+            exit 2
+          fi
+          echo "::error::Confirmed 16/16 Commit 1 security falsification tests fail on unmodified main (6705de1)"
+          exit 65
