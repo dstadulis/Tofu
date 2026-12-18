@@ -17,8 +17,8 @@ concurrency:
 jobs:
   commit1-failing-tests:
     name: "Phase 1 — All 16 PR Commit 1 Failing Tests"
-    runs-on: macos-15
-    timeout-minutes: 45
+    runs-on: macos-26-intel
+    timeout-minutes: 60
     steps:
       - name: Checkout repository with all PR branches
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
